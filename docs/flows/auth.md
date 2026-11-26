@@ -108,8 +108,10 @@ other devices of the account (phone, Desktop, foreign apps with the same name) a
 
 - The 2FA password arrives only in the request body, is kept as a `SecretStr`, never logged and never stored.
   Telegram receives not the password but an SRP proof that Telethon computes locally. The phone number is not logged either.
-- Sign-in writes to a temp file `login-*.session` and only on success atomically replaces the session file (mode `0600`);
-  an abandoned or failed sign-in deletes the file.
+- Sign-in writes to a temp file `login-{random}-*.session` (unique per attempt, so a late close of an old attempt never touches
+  the file of a new one) and only on success atomically replaces the session file (mode `0600`);
+  an abandoned or failed sign-in deletes the file. `TelegramLogin.close` is idempotent and never raises: Telethon reopens a
+  closed SQLite session on a second `disconnect` and failed with `no such table: update_state` once the file was deleted.
 - No endpoint accepts a foreign QR token: a stranger's device cannot be linked to the account through the API.
 - Any session file gives full access to the account; Telegram offers no way to limit a single session's rights. Protection:
   do not take the `session` volume anywhere, do not open port 8000 to the outside without a reverse proxy with TLS, a long `ROOT_PASSWORD`,

@@ -2,7 +2,9 @@ import asyncio
 import os
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
+from loguru import logger
 from telethon import TelegramClient as TelethonClient
 
 from src.infrastructure.integrations.telegram.client import translate_errors
@@ -22,9 +24,9 @@ class TelegramLogin:
         self, session: Path, api_id: int, api_hash: str, device_model: str
     ) -> None:
         self._target = session_file(session)
-        self._temp = self._target.with_name(f"login-{self._target.name}")
+        self._temp = self._target.with_name(f"login-{uuid4().hex}-{self._target.name}")
         self._target.parent.mkdir(parents=True, exist_ok=True)
-        self._temp.unlink(missing_ok=True)
+        self._closed = False
         self._client = TelethonClient(
             str(self._temp), api_id, api_hash, device_model=device_model
         )
@@ -61,10 +63,17 @@ class TelegramLogin:
         await self._client.sign_in(password=password)
 
     async def finish(self) -> None:
+        self._closed = True
         await self._client.disconnect()
         os.chmod(self._temp, 0o600)
         os.replace(self._temp, self._target)
 
     async def close(self) -> None:
-        await self._client.disconnect()
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            await self._client.disconnect()
+        except Exception:
+            logger.exception("Could not disconnect the Telegram login client")
         self._temp.unlink(missing_ok=True)

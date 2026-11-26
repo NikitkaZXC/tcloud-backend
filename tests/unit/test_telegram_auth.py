@@ -49,8 +49,7 @@ async def test_finished_login_replaces_session_privately(tmp_path):
     target = tmp_path / "tcloud.session"
     target.write_bytes(b"old")
     login = TelegramLogin(tmp_path / "tcloud", 1, "hash", "api")
-    temp = tmp_path / "login-tcloud.session"
-    assert temp.exists()
+    [temp] = tmp_path.glob("login-*-tcloud.session")
     await login.finish()
     assert not temp.exists() and target.read_bytes() != b"old"
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
@@ -60,3 +59,19 @@ async def test_closed_login_leaves_no_file(tmp_path):
     login = TelegramLogin(tmp_path / "tcloud", 1, "hash", "api")
     await login.close()
     assert list(tmp_path.iterdir()) == []
+
+
+async def test_login_closes_twice_quietly(tmp_path):
+    login = TelegramLogin(tmp_path / "tcloud", 1, "hash", "api")
+    await login.close()
+    await login.close()
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_late_close_keeps_next_login(tmp_path):
+    old = TelegramLogin(tmp_path / "tcloud", 1, "hash", "api")
+    new = TelegramLogin(tmp_path / "tcloud", 1, "hash", "api")
+    await old.close()
+    await new.finish()
+    assert (tmp_path / "tcloud.session").exists()
+    assert [path.name for path in tmp_path.iterdir()] == ["tcloud.session"]
