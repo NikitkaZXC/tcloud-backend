@@ -122,6 +122,7 @@ async def test_account_limit(client, telegram, redis):
         "channels_used": 3,
         "channels_limit": limits.CHANNELS_MAX,
         "previews_enabled": True,
+        "antivirus_enabled": True,
     }
     telegram.premium = True
     assert (await client.get("/account")).json()["premium"] is False
@@ -134,6 +135,7 @@ async def test_account_limit(client, telegram, redis):
         "channels_used": 3,
         "channels_limit": limits.CHANNELS_MAX_PREMIUM,
         "previews_enabled": True,
+        "antivirus_enabled": True,
     }
 
 
@@ -148,6 +150,7 @@ async def test_account_before_telegram_login(client, telegram):
         "channels_used": None,
         "channels_limit": None,
         "previews_enabled": True,
+        "antivirus_enabled": True,
     }
 
 

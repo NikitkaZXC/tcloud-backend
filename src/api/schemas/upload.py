@@ -27,6 +27,7 @@ class UploadParams(BaseModel):
     on_conflict: OnConflict | None = None
     priority: Priority | None = None
     allow_unscannable: bool | None = None
+    skip_scan: bool = False
     encrypt: bool | None = None
     callback_url: str | None = None
 

@@ -15,6 +15,7 @@ class AccountServiceRead(BaseModel):
     channels_used: int | None
     channels_limit: int | None
     previews_enabled: bool
+    antivirus_enabled: bool
 
 
 class HealthDetailServiceRead(BaseModel):

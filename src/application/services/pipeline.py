@@ -373,6 +373,14 @@ class UploadPipeline:
         finally:
             await self._store.update(task["id"], waiting=None)
 
+    async def _scan_skipped(self, task: dict) -> str | None:
+        if task["params"].get("skip_scan"):
+            return "requested"
+        async with self._runtime.session_factory() as session:
+            if not (await root_settings(session)).uploads.antivirus:
+                return "disabled"
+        return None
+
     async def _scan(self, task: dict, path: Path) -> dict:
         _, _, name = split_file(task["path"])
         size = path.stat().st_size
@@ -384,8 +392,17 @@ class UploadPipeline:
         await self.step(task, TaskStep.SCANNING, size)
         warnings: list[dict] = []
         limit = settings.antivirus.MAX_FILE_SIZE
+        skipped = await self._scan_skipped(task)
         try:
-            if size > limit:
+            if skipped:
+                warnings.append(
+                    task_warning(
+                        "scan_skipped",
+                        "not scanned by the antivirus",
+                        reason=skipped,
+                    )
+                )
+            elif size > limit:
                 warnings.append(
                     task_warning(
                         "too_big_to_scan",

@@ -101,6 +101,7 @@ class UploadServiceCreate(BaseModel):
     on_conflict: str | None = None
     priority: str | None = None
     allow_unscannable: bool | None = None
+    skip_scan: bool = False
     encrypt: bool | None = None
     callback_url: str | None = None
 

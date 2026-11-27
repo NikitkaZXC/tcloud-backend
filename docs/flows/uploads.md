@@ -2,7 +2,7 @@
 
 ## From a device in one request
 
-`POST /api/uploads?path=...&send_as=...&on_conflict=...&priority=...&allow_unscannable=...&encrypt=...&callback_url=...`, the body is the file itself.
+`POST /api/uploads?path=...&send_as=...&on_conflict=...&priority=...&allow_unscannable=...&skip_scan=...&encrypt=...&callback_url=...`, the body is the file itself.
 The size comes from `Content-Length` (without it, `411 length_required`). All checks run before the body is read: path, extension,
 the server limit `uploads.max_file_size`, disk space, the number of active tasks, conflicts, whether the path is taken. Then the body is written to a temp file,
 and the task is queued. The answer is `202` with a `queued` task. The whole path through queues and workers with diagrams is in
@@ -23,7 +23,7 @@ For big files and unstable networks: the file goes in chunks, a dropped connecti
 
 | Request | Response |
 |---|---|
-| `POST /api/uploads/sessions?size=N&path=...` + the same `send_as`, `on_conflict`, `priority`, `allow_unscannable`, `encrypt`, `callback_url` (defaults from settings) | `201 {session_id, path, size, offset: 0, chunk_size, expires_at}`; for `on_conflict=skip` and an existing file, `200` with a finished task (`status: done`, warning `skipped_exists`), no session |
+| `POST /api/uploads/sessions?size=N&path=...` + the same `send_as`, `on_conflict`, `priority`, `allow_unscannable`, `skip_scan`, `encrypt`, `callback_url` (defaults from settings) | `201 {session_id, path, size, offset: 0, chunk_size, expires_at}`; for `on_conflict=skip` and an existing file, `200` with a finished task (`status: done`, warning `skipped_exists`), no session |
 | `PUT /api/uploads/sessions/{id}?offset=K`, the body is a chunk, `Content-Length` is required | not the last chunk: `200` with the same session object (a new `offset`); the last one: `202` with a `queued` task (the same shape as `POST /api/uploads`) |
 | `GET /api/uploads/sessions/{id}` | `200` session object |
 | `HEAD /api/uploads/sessions/{id}` | `200`, header `Upload-Offset` (exposed for CORS) |
@@ -128,7 +128,7 @@ sequenceDiagram
 
 ## From a URL
 
-`POST /api/uploads/from-url {url, path, size?, send_as, on_conflict, priority, allow_unscannable, encrypt, callback_url}`: the file name comes from `path`,
+`POST /api/uploads/from-url {url, path, size?, send_as, on_conflict, priority, allow_unscannable, skip_scan, encrypt, callback_url}`: the file name comes from `path`,
 not from the URL. worker-download downloads it with the same checks and limits.
 
 The optional `size` (bytes, ≥ 1) is the declared file size. With it the same checks as for a device upload run at
@@ -198,6 +198,14 @@ A file bigger than `CLAMAV_MAX_FILE_SIZE` (2147483645 bytes, the ClamAV ceiling,
 it is accepted **always**, regardless of `allow_unscannable`, with the warning `too_big_to_scan`
 (`params.limit` is the limit in bytes; the owner's decision). The magic bytes type check, the media decoder check and SHA-256 over the whole
 file remain. A file exactly at the limit is checked as usual.
+
+## `skip_scan`
+
+`false` by default, no user setting. `skip_scan=true` (query of `POST /api/uploads` and `POST /api/uploads/sessions`, body field of
+`from-url` and batch items) skips ClamAV for this one upload, for any role; the task gets the warning `scan_skipped` with
+`reason: "requested"`. Root's `uploads.antivirus=false` (flows/settings.md) skips ClamAV for every upload of every user,
+warning `scan_skipped` with `reason: "disabled"`; it is read in the worker when the scan step starts, so it also applies to queued
+tasks. The type check, media decoders and SHA-256 still run. `GET /api/account` → `antivirus_enabled` shows root's setting.
 
 ## `encrypt`
 
@@ -398,6 +406,7 @@ The codes are stable, new ones may be added; show an unknown code as its `messag
 |---|---|---|
 | `skipped_exists` | none | `on_conflict=skip`, the file already existed, the upload was skipped |
 | `unscannable_accepted` | `reason`: the ClamAV signature (`Heuristics.Encrypted.Zip`, …) | the antivirus did not check the whole file, accepted because of `allow_unscannable` |
+| `scan_skipped` | `reason`: `requested` (`skip_scan=true`) or `disabled` (root's `uploads.antivirus=false`) | the file was not checked by the antivirus |
 | `too_big_to_scan` | `limit`: the antivirus limit in bytes | the file is bigger than the ClamAV limit, not checked by the antivirus; always accepted, without `allow_unscannable` |
 | `not_media_sent_as_file` | none | `send_as=media` was asked, but it is not media: sent as a file |
 | `photo_too_big_sent_as_file` | none | the photo does not fit the Telegram photo limits (10 MB, sides): sent as a file |

@@ -19,6 +19,7 @@ DEFAULTS = {
         "allow_unscannable": False,
         "webhook_url": None,
         "previews": True,
+        "antivirus": True,
         "max_file_size": 0,
     },
     "archives": {"format": "zip", "priority": "normal"},

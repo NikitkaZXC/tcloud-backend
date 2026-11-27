@@ -269,6 +269,55 @@ async def test_file_over_scan_limit_accepted_unscanned(
     assert len(telegram.messages()) == 1
 
 
+SKIPPED_SCAN = {"code": "scan_skipped", "message": "not scanned by the antivirus"}
+
+
+async def test_skip_scan_flag_skips_antivirus(client, telegram, storage):
+    task = await upload(client, path(storage, "a.zip"), b"EICAR", skip_scan="true")
+    assert task["status"] == "done", task
+    assert task["warning_details"] == [
+        {**SKIPPED_SCAN, "params": {"reason": "requested"}}
+    ]
+    assert len(telegram.messages()) == 1
+
+
+async def test_skip_scan_from_url(client, telegram, storage, remote):
+    Remote.files["/virus.bin"] = b"EICAR"
+    response = await client.post(
+        "/uploads/from-url",
+        json={
+            "url": f"{remote}/virus.bin",
+            "path": path(storage, "virus.bin"),
+            "skip_scan": True,
+        },
+    )
+    task = await wait_task(client, response.json()["id"])
+    assert task["status"] == "done", task
+    assert task["warning_details"][0]["code"] == "scan_skipped"
+
+
+async def test_root_disables_antivirus_for_everyone(client, telegram, storage):
+    assert (await client.get("/account")).json()["antivirus_enabled"] is True
+    await client.patch("/account/settings", json={"uploads": {"antivirus": False}})
+    try:
+        assert (await client.get("/account")).json()["antivirus_enabled"] is False
+        task = await upload(client, path(storage, "a.zip"), b"EICAR")
+        assert task["status"] == "done", task
+        assert task["warning_details"] == [
+            {**SKIPPED_SCAN, "params": {"reason": "disabled"}}
+        ]
+    finally:
+        await client.patch("/account/settings", json={"uploads": {"antivirus": True}})
+    task = await upload(client, path(storage, "b.zip"), b"EICAR")
+    assert task["error"]["code"] == "infected"
+
+
+async def test_user_antivirus_setting_is_ignored(client, make_user, storage):
+    user = await make_user("viewer")
+    await user.patch("/account/settings", json={"uploads": {"antivirus": False}})
+    assert (await client.get("/account")).json()["antivirus_enabled"] is True
+
+
 @pytest.mark.parametrize(
     ("content", "code"), [(b"PK ENCRYPTED", "unscannable"), (b"EICAR", "infected")]
 )

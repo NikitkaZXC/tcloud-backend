@@ -99,6 +99,7 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
     "allow_unscannable": false,
     "webhook_url": "https://hooks.example.com/tcloud",
     "previews": true,
+    "antivirus": true,
     "max_file_size": 0
   },
   "archives": {"format": "zip", "priority": "normal"},
@@ -137,6 +138,7 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
 | `allow_unscannable` | `true`, `false` | `false` | accept files ClamAV cannot check fully |
 | `webhook_url` | an `http(s)` URL up to 2048 characters or `null` | `null` | task webhook (background-tasks.md, "Webhooks") |
 | `previews` | `true`, `false` | `true` | **counts only for root, applies to everyone**: whether to make previews of encrypted photos, GIFs and videos. `false`: the `previewing` step is skipped for all uploads (no new `files.thumbnail` are written), `POST /api/files/previews/backfill` → `409 previews_disabled`, a running backfill stops before its next batch; previews already stored stay (cleanup: `DELETE /api/files/previews`). Everyone sees the effective value in `GET /api/account` → `previews_enabled`. For admin and user the key is just stored |
+| `antivirus` | `true`, `false` | `true` | **counts only for root, applies to everyone**: `false` skips ClamAV for every upload, each task gets the warning `scan_skipped` with `reason: "disabled"` (uploads.md, `skip_scan`). Everyone sees the effective value in `GET /api/account` → `antivirus_enabled`. For admin and user the key is just stored |
 | `max_file_size` | an integer ≥ 0, bytes | `0` | **counts only for root, applies to everyone**: the largest uploaded file size, `0` means unlimited. Bigger gives `413 too_large` with `limit` (uploads.md, "Big files in parts"); the Telegram message limit no longer restricts the size. For admin and user the key is just stored |
 
 ### `archives`: archives (`POST /api/folders/archive`, `/folders/archive/selection`)

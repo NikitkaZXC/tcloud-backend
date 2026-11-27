@@ -86,6 +86,7 @@ The first start downloads the databases for a few minutes.
 | `Heuristics.Encrypted.*` | `unscannable` | an encrypted archive, PDF or document: no way to look inside |
 | `Heuristics.Limits.Exceeded.*` | `unscannable` | a limit was hit (nested file size, `MaxScanSize`, file count, nesting, time), not everything was checked; it is a property of the content (zip bomb, deep nesting), so it goes under `allow_unscannable` |
 | none (file bigger than `CLAMAV_MAX_FILE_SIZE`, not sent to clamd) | none | accepted with the warning `too_big_to_scan` regardless of `allow_unscannable` |
+| none (`skip_scan=true` or root's `uploads.antivirus=false`, not sent to clamd) | none | accepted with the warning `scan_skipped` (`reason`: `requested`/`disabled`) |
 | `Heuristics.OLE2.ContainsMacros*` | `unscannable` | Office with macros |
 | any other `FOUND` (signatures, `PUA.*`, `Heuristics.Broken.*`, phishing) | `infected` | always rejected |
 
