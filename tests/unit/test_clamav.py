@@ -57,6 +57,15 @@ async def test_clean(clamav, tmp_path):
     await clamav.scan(target)
 
 
+async def test_scan_reports_bytes_sent(clamav, tmp_path):
+    target = tmp_path / "f"
+    size = 2 * CHUNK + 5
+    target.write_bytes(b"x" * size)
+    sent = []
+    await clamav.scan(target, sent.append)
+    assert sent == [CHUNK, 2 * CHUNK, size]
+
+
 async def test_infected(clamav, tmp_path):
     target = tmp_path / "f"
     target.write_bytes(b"X5O!P%@AP EICAR test")

@@ -127,6 +127,20 @@ async def test_sending_reports_step_progress(client, telegram, storage):
     assert (await wait_task(client, task_id))["status"] == "done"
 
 
+async def test_scanning_reports_step_progress(client, scanner, storage):
+    scanner.parts, scanner.delay = 50, 0.05
+    task_id = await start_upload(client, path(storage, "a.pdf"), PDF, **PLAIN)
+    task = await wait_for(
+        client,
+        task_id,
+        lambda task: task["step"] == "scanning" and (task["step_progress"] or 0) > 0,
+    )
+    assert 0 < task["step_progress"] <= 1
+    assert task["bytes_total"] == len(PDF)
+    assert task["step_progress"] == pytest.approx(task["progress"] / 100, abs=0.001)
+    assert (await wait_task(client, task_id))["status"] == "done"
+
+
 async def test_cancel_while_downloading(client, storage, remote, monkeypatch):
     async def slow(url, target: Path, limit, progress, size=None):
         target.write_bytes(b"x")

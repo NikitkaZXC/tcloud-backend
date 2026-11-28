@@ -84,3 +84,16 @@ def test_only_failed_or_cancelled_url_tasks_are_retryable():
     assert view(source="archive", status="failed").source == "archive"
     legacy = view(status="failed")
     assert legacy.source is None and legacy.retryable is False
+
+
+def test_slow_step_of_small_file_has_no_eta():
+    view = TaskService.render(
+        _task(
+            step="scanning",
+            bytes_done=1,
+            bytes_total=100,
+            stage_started=datetime.now(UTC).timestamp() - 10,
+        ),
+        None,
+    )
+    assert view.speed == 0 and view.eta is None and view.step_progress == 0.01

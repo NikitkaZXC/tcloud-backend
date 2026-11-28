@@ -364,6 +364,7 @@ the sorted set `user_tasks:{user_id}` in Redis, the count is one `HGET status` p
 
 `step` is what the task is doing now (or where it stopped, if finished). `step_progress` is a share of 0..1 for steps marked
 "yes" while the task is `running`; `bytes_done`/`bytes_total`/`progress`/`speed`/`eta` then also refer to the current step.
+Progress is written to Redis at most once per `UPLOAD_WEBHOOK_INTERVAL` (2 s); `eta` stays `null` while `speed` rounds to 0.
 
 | `step` | Stage | What | `step_progress` |
 |---|---|---|---|
@@ -371,7 +372,7 @@ the sorted set `user_tasks:{user_id}` in Redis, the count is one `HGET status` p
 | `downloading` | `downloading` | URL download (and waiting for a `disk_slots` slot) | yes, if the server sent the size |
 | `queued_for_prepare` | `scanning` | waiting for `worker-prepare` | no |
 | `analyzing` | `scanning` | type detection, ffprobe/Pillow, SHA-256 | yes |
-| `scanning` | `scanning` | ClamAV check (and `retry` pauses) | yes |
+| `scanning` | `scanning` | ClamAV check (and `retry` pauses); `bytes_done` = bytes already streamed to clamd (`INSTREAM`, 1 MiB chunks), `bytes_total` = file size | yes (no while skipped: `scan_skipped`, `too_big_to_scan`) |
 | `converting` | `scanning` | photo not jpeg/png → jpeg for `media`, video frame preview | no |
 | `encrypting` | `scanning` | AES-256-GCM | yes |
 | `previewing` | `scanning` | our own preview of an encrypted photo/GIF/video | no |

@@ -103,7 +103,7 @@ class TaskService:
         if task["status"] == TaskStatus.RUNNING and not view.waiting and elapsed > 0:
             if view.bytes_done:
                 view.speed = round(view.bytes_done / elapsed)
-                if view.bytes_total:
+                if view.bytes_total and view.speed:
                     view.eta = round(
                         (view.bytes_total - view.bytes_done) / view.speed, 1
                     )
