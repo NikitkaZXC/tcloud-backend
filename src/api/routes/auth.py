@@ -9,7 +9,12 @@ from src.api.dependencies import (
     rate_limit_api,
     rate_limit_by_ip,
 )
-from src.api.schemas import PasswordChange, SignIn, UserSessionResponse
+from src.api.schemas import (
+    PasswordChange,
+    SessionsRevokedResponse,
+    SignIn,
+    UserSessionResponse,
+)
 from src.application.exception import InvalidRefreshTokenError
 from src.application.factory import get_service_user_auth
 from src.application.schemas import Actor, ClientInfo, TokenPair
@@ -161,6 +166,22 @@ async def get_sessions(
     auth_service: UserAuthService = Depends(get_service_user_auth),
 ) -> list[UserSessionResponse]:
     return await auth_service.sessions(actor)
+
+
+@router.delete(
+    path="/sessions",
+    dependencies=[Depends(rate_limit_api)],
+    name="auth:sessions-revoke-others",
+    summary="End all own sessions except the current one",
+    status_code=status.HTTP_200_OK,
+)
+async def revoke_other_sessions(
+    actor: Actor = Depends(get_actor),
+    auth_service: UserAuthService = Depends(get_service_user_auth),
+) -> SessionsRevokedResponse:
+    return SessionsRevokedResponse(
+        revoked=await auth_service.revoke_other_sessions(actor)
+    )
 
 
 @router.delete(

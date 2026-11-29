@@ -32,7 +32,17 @@ The scheme is the same as in nextgate-backend.
 - `POST /api/auth/refresh` swaps the pair: the old refresh is revoked, its access goes to the blacklist. If an already
   revoked refresh arrives (it was stolen and used), **all** the user's sessions are revoked (reuse detection).
 - `POST /api/auth/logout` revokes the current session, `POST /api/auth/logout/all` revokes all of them.
-- `GET /api/auth/sessions` shows the active sessions (user agent, IP, dates, `is_current`), `DELETE /api/auth/sessions/{id}` terminates one of them.
+- `GET /api/auth/sessions` shows the active sessions `[{id, user_agent, ip_address, signed_in_at, last_active_at, expires_at, is_current}]`,
+  newest first; `DELETE /api/auth/sessions/{id}` terminates one of them (`404 user_session_not_found` for a foreign, unknown or ended
+  one; ending the current one also clears the cookies), `DELETE /api/auth/sessions` terminates all except the current one → `200 {"revoked": n}`
+  (with an API key there is no current session, so all are ended). A session is one `refresh_tokens` row: rotation on
+  `POST /api/auth/refresh` replaces the row, so the `id` changes on every refresh (≈ every `JWT_ACCESS_TOKEN_EXPIRATION_MINUTES`) while
+  `signed_in_at` stays; `last_active_at` is the time of the last refresh (an active client refreshes at least once per access-token
+  lifetime), not of the last request, so no write happens per request. Ending a session revokes its refresh token in the DB and puts the access
+  token `jti` of the session into the Redis blacklist: both stop working at once.
+- Root sees and ends the sessions of any user: `GET /api/users/{user_id}/sessions` (same items, `is_current` only for root's own)
+  and `DELETE /api/users/{user_id}/sessions/{id}` → `204`; unknown user → `404 user_not_found`, unknown session → `404 user_session_not_found`,
+  not root → `403 forbidden`. No new columns or indexes: the list is the existing `refresh_tokens.user_id` query.
 - `POST /api/auth/password` `{"current_password", "new_password"}` changes the password, terminates the other sessions, deletes
   all the user's API keys and issues new cookies.
 - `GET /api/users/me` shows the current user, their grants and settings (`settings`, flows/settings.md).
@@ -136,6 +146,7 @@ work again after unblocking).
 | `POST /api/users` `{"login", "password", "role": "user"\|"admin"}` | create; only root creates `admin` |
 | `PATCH /api/users/{id}` `{"role"?, "blocked"?, "password"?}` | role change, blocking, password reset: each of them terminates all the user's sessions; a role or password change also deletes the API keys |
 | `DELETE /api/users/{id}` | delete together with sessions, keys and grants |
+| `GET /api/users/{id}/sessions`, `DELETE /api/users/{id}/sessions/{session_id}` | root only: list and end sessions of any user (above) |
 
 Blocking (`blocked: true`) and deletion also cancel the user's open chunked uploads: the files are deleted, the path and
 the disk reservation are released (flows/uploads.md, "From a device in chunks"). All their unfinished tasks are cancelled the same way

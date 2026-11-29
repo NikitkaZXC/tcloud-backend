@@ -65,6 +65,10 @@ class UserSessionResponse(UserSessionServiceRead):
     pass
 
 
+class SessionsRevokedResponse(BaseModel):
+    revoked: int
+
+
 class GrantResponse(GrantServiceRead):
     pass
 

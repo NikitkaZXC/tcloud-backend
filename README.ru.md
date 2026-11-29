@@ -56,9 +56,9 @@ sequenceDiagram
 
 | Группа | Ручки | Что делают |
 |---|---|---|
-| Вход | `POST /auth/signin`, `/auth/refresh`, `/auth/logout` | JWT в HttpOnly-куках |
+| Вход | `POST /auth/signin`, `/auth/refresh`, `/auth/logout`, `GET\|DELETE /auth/sessions` | JWT в HttpOnly-куках, свои сеансы |
 | Telegram (root) | `POST /telegram/{api\|upload\|download}/qr\|code\|sign-in\|password` | вход в сессии Telegram |
-| Пользователи | `GET\|POST /users`, `PUT /users/{id}/grants`, `POST /users/{id}/api-keys` | пользователи, гранты, API-ключи |
+| Пользователи | `GET\|POST /users`, `PUT /users/{id}/grants`, `POST /users/{id}/api-keys`, `GET /users/{id}/sessions` | пользователи, гранты, API-ключи, сеансы (root) |
 | Хранилища | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET /storages/activity` | каналы Telegram, индикаторы чтения и записи |
 | Папки | `GET\|POST\|DELETE /folders?path=`, `POST /folders/archive[/selection]` | листинг, создание, удаление, архив |
 | Файлы | `GET /files/{id}`, `/files/{id}/download`, `/files/{id}/thumb`, `/files/search`, `DELETE /files/{id}` | метаданные, скачивание с `Range`, превью, поиск |

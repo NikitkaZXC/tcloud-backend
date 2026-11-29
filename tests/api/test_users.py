@@ -147,6 +147,56 @@ async def test_sessions_and_logout_all(make_user, login_as):
     assert (await first.get("/users/me")).status_code == 401
 
 
+async def test_revoke_other_sessions(make_user, login_as):
+    first = await make_user("several")
+    second = await login_as("several", "several-password")
+    third = await login_as("several", "several-password")
+    refresh = second.cookies["refresh"]
+    response = await first.delete("/auth/sessions")
+    assert response.status_code == 200 and response.json() == {"revoked": 2}
+    assert (await first.get("/users/me")).status_code == 200
+    assert [
+        item["is_current"] for item in (await first.get("/auth/sessions")).json()
+    ] == [True]
+    for other in (second, third):
+        assert (await other.get("/users/me")).status_code == 401
+    second.cookies.set("refresh", refresh)
+    response = await second.post("/auth/refresh")
+    assert response.status_code == 401 and code(response) == "invalid_refresh_token"
+
+
+async def test_root_manages_sessions_of_any_user(client, make_user):
+    user = await make_user("watched")
+    sessions = (await client.get(f"/users/{user.user_id}/sessions")).json()
+    assert len(sessions) == 1 and sessions[0]["is_current"] is False
+    assert sessions[0]["user_agent"] and sessions[0]["ip_address"]
+    response = await client.delete(f"/users/{uuid7()}/sessions/{sessions[0]['id']}")
+    assert response.status_code == 404 and code(response) == "user_not_found"
+    response = await client.delete(f"/users/{user.user_id}/sessions/{uuid7()}")
+    assert response.status_code == 404 and code(response) == "user_session_not_found"
+    response = await client.delete(
+        f"/users/{user.user_id}/sessions/{sessions[0]['id']}"
+    )
+    assert response.status_code == 204
+    assert (await user.get("/users/me")).status_code == 401
+    assert (await client.get(f"/users/{user.user_id}/sessions")).json() == []
+    assert (await client.get("/users/me")).status_code == 200
+
+
+async def test_only_root_manages_others_sessions(client, make_user):
+    admin = await make_user("boss", "admin")
+    user = await make_user("worker")
+    for other in (admin, user):
+        response = await other.get(f"/users/{user.user_id}/sessions")
+        assert response.status_code == 403
+        own = (await other.get("/auth/sessions")).json()[0]["id"]
+        response = await other.delete(f"/users/{user.user_id}/sessions/{own}")
+        assert response.status_code == 403
+    root_session = (await client.get("/auth/sessions")).json()[0]["id"]
+    response = await user.delete(f"/auth/sessions/{root_session}")
+    assert response.status_code == 404
+
+
 async def test_change_password(make_user, anonymous):
     user = await make_user("changer")
     response = await user.post(

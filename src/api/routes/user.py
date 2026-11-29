@@ -1,8 +1,9 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Response, status
 
-from src.api.dependencies import get_actor
+from src.api.dependencies import get_actor, get_root
+from src.api.routes.auth import delete_auth_cookies
 from src.api.schemas import (
     ApiKeyCreate,
     ApiKeyResponse,
@@ -11,12 +12,14 @@ from src.api.schemas import (
     MeResponse,
     UserCreate,
     UserResponse,
+    UserSessionResponse,
     UserUpdate,
 )
 from src.application.factory import (
     get_service_api_key,
     get_service_grant,
     get_service_user,
+    get_service_user_auth,
 )
 from src.application.schemas import (
     Actor,
@@ -24,7 +27,12 @@ from src.application.schemas import (
     UserServiceCreate,
     UserServiceUpdate,
 )
-from src.application.services import ApiKeyService, GrantService, UserService
+from src.application.services import (
+    ApiKeyService,
+    GrantService,
+    UserAuthService,
+    UserService,
+)
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -216,3 +224,34 @@ async def delete_api_key(
     api_key_service: ApiKeyService = Depends(get_service_api_key),
 ) -> None:
     await api_key_service.delete(actor, user_id, key_id)
+
+
+@router.get(
+    path="/{user_id}/sessions",
+    name="users:sessions",
+    summary="Active sessions of any user (root only)",
+    status_code=status.HTTP_200_OK,
+)
+async def get_user_sessions(
+    user_id: UUID,
+    actor: Actor = Depends(get_root),
+    auth_service: UserAuthService = Depends(get_service_user_auth),
+) -> list[UserSessionResponse]:
+    return await auth_service.sessions(actor, user_id)
+
+
+@router.delete(
+    path="/{user_id}/sessions/{session_id}",
+    name="users:session-revoke",
+    summary="End a session of any user (root only)",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def revoke_user_session(
+    user_id: UUID,
+    session_id: UUID,
+    response: Response,
+    actor: Actor = Depends(get_root),
+    auth_service: UserAuthService = Depends(get_service_user_auth),
+) -> None:
+    if await auth_service.revoke_session(actor, session_id, user_id):
+        delete_auth_cookies(response)

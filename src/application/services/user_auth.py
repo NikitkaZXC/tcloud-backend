@@ -11,6 +11,7 @@ from src.application.exception import (
     InvalidRefreshTokenError,
     NotAuthenticatedError,
     UserBlockedError,
+    UserNotFoundError,
     UserSessionNotFoundError,
 )
 from src.application.schemas import (
@@ -171,19 +172,48 @@ class UserAuthService:
         await self._session.commit()
         logger.info("User {} logged out of {} sessions", actor.user_id, revoked)
 
-    async def sessions(self, actor: Actor) -> list[UserSessionServiceRead]:
+    async def _owner(self, actor: Actor, user_id: UUID | None) -> UUID:
+        if user_id is None or user_id == actor.user_id:
+            return actor.user_id
+        if not await self._users.get_by_id(user_id):
+            raise UserNotFoundError("user not found")
+        return user_id
+
+    async def sessions(
+        self, actor: Actor, user_id: UUID | None = None
+    ) -> list[UserSessionServiceRead]:
         return [
             UserSessionServiceRead.from_db(token, actor.jti)
-            for token in await self._tokens.get_active(actor.user_id)
+            for token in await self._tokens.get_active(
+                await self._owner(actor, user_id)
+            )
         ]
 
-    async def revoke_session(self, actor: Actor, session_id: UUID) -> bool:
+    async def revoke_session(
+        self, actor: Actor, session_id: UUID, user_id: UUID | None = None
+    ) -> bool:
+        owner = await self._owner(actor, user_id)
         token = await self._tokens.get_by_id(session_id)
-        if not token or token.user_id != actor.user_id or token.revoked:
+        if not token or token.user_id != owner or token.revoked:
             raise UserSessionNotFoundError("session not found")
         await self._revoke(token)
         await self._session.commit()
+        logger.info(
+            "User {} ended session {} of user {}", actor.user_id, token.id, owner
+        )
         return token.access_jti == actor.jti
+
+    async def revoke_other_sessions(self, actor: Actor) -> int:
+        tokens = [
+            token
+            for token in await self._tokens.get_active(actor.user_id)
+            if token.access_jti != actor.jti
+        ]
+        for token in tokens:
+            await self._revoke(token)
+        await self._session.commit()
+        logger.info("User {} ended {} other sessions", actor.user_id, len(tokens))
+        return len(tokens)
 
     async def change_password(
         self, actor: Actor, current: str, new: str, client: ClientInfo

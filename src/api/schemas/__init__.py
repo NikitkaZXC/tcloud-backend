@@ -58,6 +58,7 @@ from .user import (
     GrantResponse,
     MeResponse,
     PasswordChange,
+    SessionsRevokedResponse,
     SignIn,
     UserCreate,
     UserResponse,
@@ -118,5 +119,6 @@ __all__ = [
     "UserCreate",
     "UserResponse",
     "UserSessionResponse",
+    "SessionsRevokedResponse",
     "UserUpdate",
 ]
