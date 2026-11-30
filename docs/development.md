@@ -41,10 +41,11 @@ description); the image job token gets `packages: write`, the release-please job
 (the repository setting "Allow GitHub Actions to create and approve pull requests" must be on).
 
 The workflow token is read-only (`permissions: contents: read`). Actions are pinned by commit SHA, not by tag (a tag can
-be moved); there are no comments in the YAML, the mapping lives here. Dependabot updates the SHAs itself; on a manual version change the SHA
+be moved), each with its exact version as a comment: `uses: owner/action@<sha> # vX.Y.Z`. Dependabot updates the SHA and
+the comment together; on a manual version change the SHA
 comes from `git ls-remote --tags https://github.com/{owner}/{repo} 'refs/tags/{tag}*'` (for an annotated tag it is the
 `^{}` line, that is the commit) or `gh api repos/{owner}/{repo}/git/ref/tags/{tag}` (for `object.type = tag` also
-`gh api repos/{owner}/{repo}/git/tags/{sha}`), and the table below is updated in the same commit.
+`gh api repos/{owner}/{repo}/git/tags/{sha}`), and the comment and the table below are updated in the same commit.
 
 | Action | Tag | SHA |
 |---|---|---|
