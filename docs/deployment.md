@@ -12,9 +12,9 @@ make logs
 ```
 
 The server never builds: every app service (`app`, the workers, `flower`) runs the published image
-`ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}` (published on every `v*.*.*` tag, docs/development.md).
+`ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}` (published by `release.yml` for every release, development.md).
 Pin a release with `TCLOUD_VERSION=X.Y.Z` (or `X.Y`) in `.env`. `make up` and `make update` both run `pull` + `up -d`
-(an update recreates the containers whose image changed); `make down` stops, `make logs` follows the API and workers.
+(an update recreates the containers whose image changed); `make down` stops, `make logs` follows the API and workers, `make help` lists the commands.
 The GHCR package must be public, otherwise run `docker login ghcr.io` once with a GitHub token that has `read:packages`.
 Fallback without the registry: `make build-local` builds `ghcr.io/nikitkazxc/tcloud-backend:local` from the sources and
 starts it with `TCLOUD_VERSION=local`. There is no frontend in this compose: the image is only the API and the workers.
@@ -43,7 +43,7 @@ the volume was deleted or the session was terminated in Telegram. Without sign-i
   lookup; **never `*`**. Otherwise the API sees one proxy IP for all
   clients: the IP limits (`SIGNIN_IP`, `REFRESH_IP`, `HEALTH_IP`) are shared by everyone, and one password brute force
   locks everyone out of sign-in (security.md, "Rate limiting").
-- The port is `127.0.0.1:8000`. For outside access use a reverse proxy with TLS: the frontend on `site.com`, only `/api/*` to the backend, keeping `Host` (otherwise the `Origin` check rejects requests, see security.md).
+- The port is `127.0.0.1:8000`. Outside access goes through `tcloud-frontend` (its nginx proxies `/api/*` to `app:8000`, keeping `Host`, otherwise the `Origin` check rejects requests, see security.md) behind the `tcloud-nginx` TLS edge; start order: this repo, `tcloud-frontend`, `tcloud-nginx`, each with `make up`.
 - `make env` puts the RS256 JWT keys into `certs/` (they never get into git or the image), compose mounts them into `/certs` read-only.
   Cookies are `Secure` (`JWT_SECURE=true`): TLS is required outside. The app in the container is uid 1000: on Linux, if you are not uid 1000,
   run `sudo chown 1000 certs/jwt-private.pem`, otherwise the API does not start (`JWT key ... is not readable`).
@@ -57,7 +57,7 @@ the volume was deleted or the session was terminated in Telegram. Without sign-i
   ffprobe or an archive build kills only the worker container (OOM), not the whole host; after the worker restarts the task
   is retried or marked lost (background-tasks.md, "Failures"). With many threads
   (`*_CONCURRENCY`) raise the limit.
-- Flower is `127.0.0.1:5555` with basic auth (`FLOWER_USER` / `FLOWER_PASSWORD`); outside only through a reverse proxy with TLS.
+- Flower is `127.0.0.1:5555` with basic auth (`FLOWER_USER` / `FLOWER_PASSWORD`); outside only through `tcloud-nginx` with `FLOWER_DOMAIN` and an IP allowlist `FLOWER_ALLOW`.
   Flower gets neither `.env` nor volumes: compose passes it only `RABBITMQ_USER`, `RABBITMQ_PASSWORD`,
   `FLOWER_USER`, `FLOWER_PASSWORD`, and it runs as `celery --broker=amqp://… flower` without `--app`: the tcloud
   app (and its settings with `APP_*`, `POSTGRES_*`, `TELEGRAM_*`) is not imported. Workers, tasks and `inspect` are visible

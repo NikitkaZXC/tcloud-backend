@@ -1,5 +1,9 @@
 # tcloud-backend
 
+[![CI](https://github.com/NikitkaZXC/tcloud-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/NikitkaZXC/tcloud-backend/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/NikitkaZXC/tcloud-backend)](https://github.com/NikitkaZXC/tcloud-backend/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
 [English](README.md) | **Русский**
 
 Файловое хранилище поверх Telegram с REST API. Файлы любых типов уходят в приватные каналы (хранилища) через
@@ -9,7 +13,7 @@
 - Проверка типа по содержимому и ClamAV. Шифрование AES-256-GCM включено по умолчанию, файлы больше лимита Telegram уходят частями.
 - Папки, поиск, превью, архивы (zip, 7z, tar.*), пользователи с ролями, гранты на папки и API-ключи.
 
-Все возможности описаны в [docs/overview.md](docs/overview.md). Подробная документация в `docs/` — на английском.
+Все возможности описаны в [docs/overview.md](docs/overview.md).
 
 ```mermaid
 flowchart LR
@@ -69,19 +73,52 @@ sequenceDiagram
 
 ## Быстрый старт
 
+Разработка, всё в Docker из исходников:
+
 ```bash
-make env                # .env из .env.example и секреты; заполните TELEGRAM_API_ID / TELEGRAM_API_HASH
-make dev-up-all         # всё в Docker: API http://127.0.0.1:8000 (Swagger /docs), Flower 127.0.0.1:5555
-docker compose -f docker-compose.dev.yml logs -f app worker-download worker-prepare worker-telegram
-# исходники не монтируются: после правок пересоберите
-docker compose -f docker-compose.dev.yml --profile app up -d --build app worker-download worker-prepare worker-telegram flower
-make install && make test-all   # тесты (uv sync, затем pytest)
+make env          # .env из .env.example и секреты; заполните TELEGRAM_API_ID / TELEGRAM_API_HASH
+make dev-up-all   # API http://127.0.0.1:8000 (Swagger /docs), Flower 127.0.0.1:5555; после правок запустите снова для пересборки
 ```
 
 Войдите как root (`ROOT_LOGIN` / `ROOT_PASSWORD` из `.env`), затем войдите в Telegram для сессий `api`, `upload` и
-`download` на `/docs`, раздел **Telegram** ([docs/flows/auth.md](docs/flows/auth.md)). Flower: `FLOWER_USER` / `FLOWER_PASSWORD`.
+`download` на `/docs`, раздел **Telegram** ([docs/flows/auth.md](docs/flows/auth.md)). Flower:
+`FLOWER_USER` / `FLOWER_PASSWORD`. Локальный запуск без Docker: `make dev-up` + `make app` + `make worker-*`
+([docs/development.md](docs/development.md)).
 
-Прод: `make up && make logs` скачивает `ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}` и запускает, на сервере ничего не собирается (`make update` — новый релиз, `make build-local` — сборка из исходников как запасной вариант). Пакет GHCR должен быть публичным, иначе `docker login ghcr.io` с токеном `read:packages`. Полный запуск: `make up` в `tcloud-backend`, затем в `tcloud-frontend`, затем в `tcloud-nginx`. Swagger там выключен, вход в Telegram делается на странице `/telegram` фронтенда
-([docs/deployment.md](docs/deployment.md)). Локальный запуск без Docker: `make dev-up` + `make app` + `make worker-*`.
+На сервере ничего не собирается: `make up` скачивает `ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}`.
+Swagger там выключен, вход в Telegram делается на странице `/telegram` фронтенда ([docs/deployment.md](docs/deployment.md)).
+Порядок запуска:
 
-Релизы: Conventional Commits в `main` → PR от release-please (`fix` → patch, `feat` → minor, `!` → major) → merge → тег, GitHub-релиз и образ GHCR `X.Y.Z`, `X.Y`, `latest`. Описание `.env`, CI, релизов и миграций — в [docs/development.md](docs/development.md). Тесты и нагрузка — в [docs/testing.md](docs/testing.md), прод — в [docs/deployment.md](docs/deployment.md). Указатель документации — [docs/README.md](docs/README.md).
+```bash
+cd tcloud-backend && make env && make up   # 1. API как `app` в tcloud_default
+cd tcloud-frontend && make up              # 2. веб-интерфейс, создаёт tcloud-edge
+cd tcloud-nginx && make up                 # 3. HTTPS снаружи, подключается к tcloud-edge
+```
+
+## Команды
+
+| Команда | Что делает |
+|---|---|
+| `make up` | скачать образ и запустить API, воркеры, Flower, Postgres, RabbitMQ, Redis, ClamAV |
+| `make update` | то же, что `up`: пересоздаёт контейнеры с новым образом |
+| `make down` | остановить и удалить контейнеры (данные остаются в volume) |
+| `make logs` | логи API и воркеров |
+| `make build-local` | собрать `:local` из `Dockerfile` и запустить |
+| `make env` | `.env` из `.env.example` со сгенерированными секретами и ключами JWT |
+| `make dev-up-all` / `make dev-down` | всё в Docker из исходников |
+| `make dev-up`, `make app`, `make worker-*`, `make flower` | локальные uvicorn и Celery, Postgres, RabbitMQ, Redis в Docker |
+| `make test` / `make test-all` / `make test-docker` | unit-тесты / все тесты / все тесты в Docker с ffmpeg |
+| `make format` / `make check` | black + isort / pip-audit + проверки миграций |
+| `make help` | список команд |
+
+## Документация
+
+[docs/](docs/README.md) (на английском): [обзор](docs/overview.md) · [архитектура](docs/architecture.md) ·
+[фоновые задачи](docs/background-tasks.md) · [сценарии](docs/flows) · [разработка, CI, релизы](docs/development.md) ·
+[тесты](docs/testing.md) · [развёртывание и бэкапы](docs/deployment.md) · [безопасность](docs/security.md)
+
+```
+src/api/ ручки · src/application/ сервисы и задачи · src/infrastructure/ БД, Telegram, Celery, Redis · tests/ · docker/
+```
+
+[Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT License](LICENSE)

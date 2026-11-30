@@ -4,6 +4,7 @@ Python 3.14, dependencies via `uv` (`pyproject.toml`, `uv.lock`). Groups: `test`
 `dev` = `test` + black, isort, locust (installed by default). Add a package with `uv add` / `uv add --group test|dev`.
 
 ```bash
+make help           # list the commands
 make install        # uv sync
 make env            # .env from .env.example + generated APP_SECRET_KEY, ROOT_PASSWORD, Postgres, RabbitMQ, Redis passwords and JWT keys in certs/
 make dev-up         # Postgres, RabbitMQ (dashboard :15672), Redis on localhost

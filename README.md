@@ -73,26 +73,52 @@ All endpoints are under `/api`. Auth is the `access` cookie or `X-API-Key`. The 
 
 ## Quick start
 
+Development, everything in Docker from the sources:
+
 ```bash
-make env                # .env from .env.example plus secrets; fill in TELEGRAM_API_ID / TELEGRAM_API_HASH
-make dev-up-all         # everything in Docker: API http://127.0.0.1:8000 (Swagger /docs), Flower 127.0.0.1:5555
-docker compose -f docker-compose.dev.yml logs -f app worker-download worker-prepare worker-telegram
-# sources are not mounted: rebuild after changes
-docker compose -f docker-compose.dev.yml --profile app up -d --build app worker-download worker-prepare worker-telegram flower
-make install && make test-all   # tests (uv sync, then pytest)
+make env          # .env from .env.example plus secrets; fill in TELEGRAM_API_ID / TELEGRAM_API_HASH
+make dev-up-all   # API http://127.0.0.1:8000 (Swagger /docs), Flower 127.0.0.1:5555; run again to rebuild after changes
 ```
 
 Sign in as root (`ROOT_LOGIN` / `ROOT_PASSWORD` from `.env`), then sign in to Telegram for the `api`, `upload` and
-`download` sessions in `/docs`, section **Telegram** ([docs/flows/auth.md](docs/flows/auth.md)). Flower: `FLOWER_USER` / `FLOWER_PASSWORD`.
+`download` sessions in `/docs`, section **Telegram** ([docs/flows/auth.md](docs/flows/auth.md)). Flower:
+`FLOWER_USER` / `FLOWER_PASSWORD`. Local run without Docker: `make dev-up` + `make app` + `make worker-*`
+([docs/development.md](docs/development.md)).
 
-Production: `make up && make logs` pulls `ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}` and starts it, nothing
-is built on the server (`make update` pulls a new release, `make build-local` builds from the sources as a fallback). The GHCR
-package must be public, or run `docker login ghcr.io` with a token that has `read:packages`. Full start: `make up` in
-`tcloud-backend`, then `tcloud-frontend`, then `tcloud-nginx`. Swagger is disabled there; Telegram sign-in happens on the frontend `/telegram` page
-([docs/deployment.md](docs/deployment.md)). Local run without Docker: `make dev-up` + `make app` + `make worker-*`.
+On a server nothing is built: `make up` pulls `ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}`. Swagger is
+disabled there; Telegram sign-in happens on the frontend `/telegram` page ([docs/deployment.md](docs/deployment.md)).
+Start in this order:
 
-Releases: Conventional Commits on `main` → release-please PR (`fix` → patch, `feat` → minor, `!` → major) → merge → tag, GitHub release and GHCR image `X.Y.Z`, `X.Y`, `latest`. `.env`, CI, releases and migrations are described in [docs/development.md](docs/development.md). Tests and load testing are in [docs/testing.md](docs/testing.md), production in [docs/deployment.md](docs/deployment.md). Docs index: [docs/README.md](docs/README.md).
+```bash
+cd tcloud-backend && make env && make up   # 1. API as `app` on tcloud_default
+cd tcloud-frontend && make up              # 2. web UI, creates tcloud-edge
+cd tcloud-nginx && make up                 # 3. HTTPS in front, joins tcloud-edge
+```
 
-## License
+## Commands
 
-[MIT](LICENSE). Security issues: see [SECURITY.md](SECURITY.md).
+| Command | What it does |
+|---|---|
+| `make up` | pull the image and start the API, workers, Flower, Postgres, RabbitMQ, Redis, ClamAV |
+| `make update` | same as `up`: recreates the containers whose image changed |
+| `make down` | stop and remove the containers (data stays in the volumes) |
+| `make logs` | follow the API and worker logs |
+| `make build-local` | build `:local` from the `Dockerfile` and run it |
+| `make env` | `.env` from `.env.example` with generated secrets and JWT keys |
+| `make dev-up-all` / `make dev-down` | everything in Docker from the sources |
+| `make dev-up`, `make app`, `make worker-*`, `make flower` | local uvicorn and Celery against Postgres, RabbitMQ, Redis in Docker |
+| `make test` / `make test-all` / `make test-docker` | unit tests / the whole suite / the whole suite in Docker with ffmpeg |
+| `make format` / `make check` | black + isort / pip-audit + migration checks |
+| `make help` | list the commands |
+
+## Documentation
+
+[docs/](docs/README.md): [overview](docs/overview.md) · [architecture](docs/architecture.md) ·
+[background tasks](docs/background-tasks.md) · [flows](docs/flows) · [development, CI, releases](docs/development.md) ·
+[testing](docs/testing.md) · [deployment and backups](docs/deployment.md) · [security](docs/security.md)
+
+```
+src/api/ routes · src/application/ services and tasks · src/infrastructure/ DB, Telegram, Celery, Redis · tests/ · docker/
+```
+
+[Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT License](LICENSE)

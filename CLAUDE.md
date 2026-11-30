@@ -9,8 +9,9 @@ tcloud: a FastAPI service that stores media (photo, video, audio, GIF) and other
 ## Commands
 
 ```bash
-make install / make env / make up / make update / make logs   # prod pulls ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}, never builds (make build-local = local build fallback); network tcloud_default fixed at 172.31.251.0/24, FORWARDED_ALLOW_IPS=172.31.251.0/24,172.31.250.0/24; then sign in as root and log in to Telegram on the frontend /telegram page (prod compose disables Swagger: empty APP_DOCS_URL/APP_REDOC_URL/APP_OPENAPI_URL; dev: /docs → Telegram; docs/deployment.md)
+make install / make env / make up / make update / make down / make logs / make build-local   # prod pulls ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}, never builds (make build-local = local build fallback); network tcloud_default fixed at 172.31.251.0/24, FORWARDED_ALLOW_IPS=172.31.251.0/24,172.31.250.0/24; then sign in as root and log in to Telegram on the frontend /telegram page (prod compose disables Swagger: empty APP_DOCS_URL/APP_REDOC_URL/APP_OPENAPI_URL; dev: /docs → Telegram; docs/deployment.md)
 make app                          # local uvicorn --reload (needs make dev-up: Postgres, RabbitMQ, Redis)
+make help                         # list the commands
 make dev-up-all                   # everything in Docker (docker-compose.dev.yml, profile app; Flower on 127.0.0.1:5555, FLOWER_USER/FLOWER_PASSWORD, default tcloud/tcloud)
 make worker-download | worker-prepare | worker-telegram | flower   # local Celery workers and Flower
 make test | test-integration | test-api | test-all | test-cov
