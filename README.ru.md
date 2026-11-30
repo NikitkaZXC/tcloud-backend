@@ -70,7 +70,7 @@ sequenceDiagram
 ## Быстрый старт
 
 ```bash
-make env                # .env из .env.exemple и секреты; заполните TELEGRAM_API_ID / TELEGRAM_API_HASH
+make env                # .env из .env.example и секреты; заполните TELEGRAM_API_ID / TELEGRAM_API_HASH
 make dev-up-all         # всё в Docker: API http://127.0.0.1:8000 (Swagger /docs), Flower 127.0.0.1:5555
 docker compose -f docker-compose.dev.yml logs -f app worker-download worker-prepare worker-telegram
 # исходники не монтируются: после правок пересоберите

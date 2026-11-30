@@ -74,7 +74,7 @@ All endpoints are under `/api`. Auth is the `access` cookie or `X-API-Key`. The 
 ## Quick start
 
 ```bash
-make env                # .env from .env.exemple plus secrets; fill in TELEGRAM_API_ID / TELEGRAM_API_HASH
+make env                # .env from .env.example plus secrets; fill in TELEGRAM_API_ID / TELEGRAM_API_HASH
 make dev-up-all         # everything in Docker: API http://127.0.0.1:8000 (Swagger /docs), Flower 127.0.0.1:5555
 docker compose -f docker-compose.dev.yml logs -f app worker-download worker-prepare worker-telegram
 # sources are not mounted: rebuild after changes

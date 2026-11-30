@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-[ -f .env ] || cp .env.exemple .env
+[ -f .env ] || cp .env.example .env
 chmod 600 .env
 
 secret() {

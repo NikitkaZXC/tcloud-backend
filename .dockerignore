@@ -7,7 +7,7 @@ htmlcov/
 .ruff_cache/
 .env
 .env.*
-!.env.exemple
+!.env.example
 logs/
 .git/
 .gitignore

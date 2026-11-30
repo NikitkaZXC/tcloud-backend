@@ -5,7 +5,7 @@ Python 3.14, dependencies via `uv` (`pyproject.toml`, `uv.lock`). Groups: `test`
 
 ```bash
 make install        # uv sync
-make env            # .env from .env.exemple + generated APP_SECRET_KEY, ROOT_PASSWORD, Postgres, RabbitMQ, Redis passwords and JWT keys in certs/
+make env            # .env from .env.example + generated APP_SECRET_KEY, ROOT_PASSWORD, Postgres, RabbitMQ, Redis passwords and JWT keys in certs/
 make dev-up         # Postgres, RabbitMQ (dashboard :15672), Redis on localhost
 docker compose -f docker-compose.dev.yml up -d clamav   # ClamAV on :3310 (make dev-up does not start it)
 make app            # uvicorn with --reload on 127.0.0.1:8000 (in .env: POSTGRES_HOST, CLAMAV_HOST, RABBITMQ_HOST, REDIS_HOST=127.0.0.1)
@@ -91,7 +91,7 @@ curl -H "X-API-Key: $TCLOUD_KEY" --data-binary @photo.jpg \
 
 `src/config/models/*`, one class per prefix: `APP_`, `POSTGRES_`, `JWT_`, `ROOT_`, `RATE_LIMIT_`, `TELEGRAM_`, `CLAMAV_`, `UPLOAD_`, `RABBITMQ_`, `REDIS_`, `LOG_`.
 Read from `.env` (the path is changed with the `ENV_FILE` variable, empty means do not read, as in tests), environment variables win.
-The template is `.env.exemple`, `make env` fills in the secrets. Validation errors do not print the given values
+The template is `.env.example`, `make env` fills in the secrets. Validation errors do not print the given values
 (`hide_input_in_errors`), so secrets do not reach the startup log. The main ones:
 
 | Variable | Default | What |
@@ -107,7 +107,7 @@ The template is `.env.exemple`, `make env` fills in the secrets. Validation erro
 | `JWT_MAX_FAILED_LOGINS`, `JWT_LOCK_MINUTES` | `5`, `15` | account lockout after wrong passwords |
 | `RATE_LIMIT_ENABLED` | `true` | rate limiting (`429 rate_limited` + `Retry-After`), docs/security.md |
 | `RATE_LIMIT_<RULE>__LIMIT`, `RATE_LIMIT_<RULE>__WINDOW` | see docs/security.md | a rule as a pair; `JWT_SIGNIN_IP_LIMIT`/`JWT_SIGNIN_IP_WINDOW` were renamed to `RATE_LIMIT_SIGNIN_IP__LIMIT`/`__WINDOW` |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` in the image, `172.31.251.0/24,172.31.250.0/24` in `docker-compose.prod.yml` and `.env.exemple` | IPs/subnets of the reverse proxies that uvicorn trusts for `X-Forwarded-For` (backend network + `tcloud-edge`); never `*` |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` in the image, `172.31.251.0/24,172.31.250.0/24` in `docker-compose.prod.yml` and `.env.example` | IPs/subnets of the reverse proxies that uvicorn trusts for `X-Forwarded-For` (backend network + `tcloud-edge`); never `*` |
 | `TCLOUD_VERSION` | `latest` | image tag `ghcr.io/nikitkazxc/tcloud-backend:X.Y.Z` used by `docker-compose.prod.yml` |
 | `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `tcloud` for the DB | PostgreSQL |
 | `POSTGRES_POOL_RECYCLE` | `1800` | after how many seconds the API pool recreates a connection (`POSTGRES_POOL_PRE_PING` was removed, docs/architecture.md) |
