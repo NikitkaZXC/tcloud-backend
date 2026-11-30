@@ -56,8 +56,8 @@
 | `API_USER` | 1200 / 60 s | user | every other signed-in endpoint (routers users, telegram, settings, storages, folders, uploads/tasks, files; `GET /api/account`; `/auth/logout/all`, `/auth/sessions*`, `/auth/password`), on top of their own rules |
 
 The client IP is `request.client.host`. uvicorn takes it from `X-Forwarded-For` only from the addresses in
-`FORWARDED_ALLOW_IPS` (`127.0.0.1` in the image). Behind the frontend nginx in another container set
-`FORWARDED_ALLOW_IPS` in `.env` to the proxy IP or subnet, **never `*`**: otherwise a client forges its IP through `X-Forwarded-For`
+`FORWARDED_ALLOW_IPS` (`127.0.0.1` in the image). `docker-compose.prod.yml` defaults it to the fixed subnets of the
+backend network and `tcloud-edge` (`172.31.251.0/24,172.31.250.0/24`), where the frontend nginx and the TLS edge live; **never `*`**: otherwise a client forges its IP through `X-Forwarded-For`
 and bypasses the IP limits. Until it is set, all clients behind the proxy share one IP (IP limits are shared by everyone).
 
 ## Files

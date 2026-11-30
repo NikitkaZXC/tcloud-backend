@@ -5,8 +5,7 @@ x-logging: &logging
   options: {max-size: 50m, max-file: "5"}
 
 x-app: &app
-  build: .
-  image: ${TCLOUD_IMAGE:-tcloud:latest}
+  image: ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}
   env_file: .env
   environment: &app-env
     POSTGRES_HOST: postgres
@@ -19,7 +18,7 @@ x-app: &app
     JWT_PRIVATE_KEY_PATH: /certs/jwt-private.pem
     JWT_PUBLIC_KEY_PATH: /certs/jwt-public.pem
     UPLOAD_TMP_DIR: /data/tmp
-    FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
+    FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.31.251.0/24,172.31.250.0/24}
   volumes:
     - session:/data/session
     - tmp:/data/tmp
@@ -162,6 +161,13 @@ services:
       - ./docker/clamd.conf:/etc/clamav/clamd.conf:ro
     restart: unless-stopped
     logging: *logging
+
+networks:
+  default:
+    name: tcloud_default
+    ipam:
+      config:
+        - subnet: 172.31.251.0/24
 
 volumes:
   pgdata:

@@ -81,7 +81,7 @@ make install && make test-all   # тесты (uv sync, затем pytest)
 Войдите как root (`ROOT_LOGIN` / `ROOT_PASSWORD` из `.env`), затем войдите в Telegram для сессий `api`, `upload` и
 `download` на `/docs`, раздел **Telegram** ([docs/flows/auth.md](docs/flows/auth.md)). Flower: `FLOWER_USER` / `FLOWER_PASSWORD`.
 
-Прод: `make up && make logs` (или готовый образ `ghcr.io/nikitkazxc/tcloud-backend:1.0.0` через `TCLOUD_IMAGE`, [docs/deployment.md](docs/deployment.md)). Swagger там выключен, вход в Telegram делается на странице `/telegram` фронтенда
+Прод: `make up && make logs` скачивает `ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}` и запускает, на сервере ничего не собирается (`make update` — новый релиз, `make build-local` — сборка из исходников как запасной вариант). Пакет GHCR должен быть публичным, иначе `docker login ghcr.io` с токеном `read:packages`. Полный запуск: `make up` в `tcloud-backend`, затем в `tcloud-frontend`, затем в `tcloud-nginx`. Swagger там выключен, вход в Telegram делается на странице `/telegram` фронтенда
 ([docs/deployment.md](docs/deployment.md)). Локальный запуск без Docker: `make dev-up` + `make app` + `make worker-*`.
 
 Релизы: Conventional Commits в `main` → PR от release-please (`fix` → patch, `feat` → minor, `!` → major) → merge → тег, GitHub-релиз и образ GHCR `X.Y.Z`, `X.Y`, `latest`. Описание `.env`, CI, релизов и миграций — в [docs/development.md](docs/development.md). Тесты и нагрузка — в [docs/testing.md](docs/testing.md), прод — в [docs/deployment.md](docs/deployment.md). Указатель документации — [docs/README.md](docs/README.md).

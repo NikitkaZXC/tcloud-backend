@@ -7,21 +7,21 @@ One image for the API and the workers: `python:3.14-slim` + ffmpeg + uv, runtime
 
 ```bash
 make env            # fill in TELEGRAM_API_ID / TELEGRAM_API_HASH in .env; RabbitMQ, Redis and Flower passwords are generated
-make up             # build and start
+make up             # pull the image and start (nothing is built on the server)
 make logs
 ```
 
-A ready image from GHCR instead of a build (published on every `v*.*.*` tag, docs/development.md): set
-`TCLOUD_IMAGE` (in the `.env` next to the compose file or in the environment), then `pull` and `up` without building:
+The server never builds: every app service (`app`, the workers, `flower`) runs the published image
+`ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}` (published on every `v*.*.*` tag, docs/development.md).
+Pin a release with `TCLOUD_VERSION=X.Y.Z` (or `X.Y`) in `.env`. `make up` and `make update` both run `pull` + `up -d`
+(an update recreates the containers whose image changed); `make down` stops, `make logs` follows the API and workers.
+The GHCR package must be public, otherwise run `docker login ghcr.io` once with a GitHub token that has `read:packages`.
+Fallback without the registry: `make build-local` builds `ghcr.io/nikitkazxc/tcloud-backend:local` from the sources and
+starts it with `TCLOUD_VERSION=local`. There is no frontend in this compose: the image is only the API and the workers.
 
-```bash
-export TCLOUD_IMAGE=ghcr.io/nikitkazxc/tcloud-backend:1.0.0
-docker compose -f docker-compose.prod.yml pull
-docker compose -f docker-compose.prod.yml up -d --no-build
-```
-
-Without `TCLOUD_IMAGE` compose builds the local image `tcloud:latest` (`make up`). There is no frontend in this compose: the
-`ghcr.io/nikitkazxc/tcloud-backend` image is only the API and the workers.
+The compose network is `tcloud_default` with the fixed subnet `172.31.251.0/24`; `tcloud-frontend` joins it (as an external
+network) to reach `app:8000`. A network created before the subnet was fixed keeps its old one: run `make down` in
+`tcloud-frontend` and here, then `make up` here and in the frontend, so the network is recreated.
 
 Before the first start set a non-obvious `ROOT_LOGIN` in `.env` (not `root`): after 5 wrong passwords in a row, sign-in to
 the account is closed for 15 min for everyone, and with a known login root can be kept locked (security.md,
@@ -37,9 +37,10 @@ the volume was deleted or the session was terminated in Telegram. Without sign-i
   the frontend, set `APP_DOCS_URL=/docs` and `APP_OPENAPI_URL=/openapi.json` in `.env`, run
   `docker compose -f docker-compose.prod.yml up -d app` and open `http://127.0.0.1:8000/docs` on the server or through
   `ssh -L 8000:127.0.0.1:8000`, without publishing it through the proxy; then remove the variables and recreate `app` the same way.
-- **`FORWARDED_ALLOW_IPS`** (in `.env`, compose passes it to the API, default `127.0.0.1`): the addresses from which uvicorn
-  trusts `X-Forwarded-For`. If the reverse proxy is in another container (the frontend nginx), set the IP or subnet of its
-  docker network (`docker network inspect …`, for example `172.18.0.0/16`), **never `*`**. Otherwise the API sees one proxy IP for all
+- **`FORWARDED_ALLOW_IPS`** (in `.env`, compose passes it to the API, default `172.31.251.0/24,172.31.250.0/24`): the
+  addresses from which uvicorn trusts `X-Forwarded-For`: the backend network `tcloud_default` (the frontend nginx) and
+  `tcloud-edge` (the `tcloud-nginx` TLS edge, created by `tcloud-frontend`). Both subnets are fixed, so this value needs no
+  lookup; **never `*`**. Otherwise the API sees one proxy IP for all
   clients: the IP limits (`SIGNIN_IP`, `REFRESH_IP`, `HEALTH_IP`) are shared by everyone, and one password brute force
   locks everyone out of sign-in (security.md, "Rate limiting").
 - The port is `127.0.0.1:8000`. For outside access use a reverse proxy with TLS: the frontend on `site.com`, only `/api/*` to the backend, keeping `Host` (otherwise the `Origin` check rejects requests, see security.md).

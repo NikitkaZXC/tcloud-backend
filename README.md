@@ -85,15 +85,10 @@ make install && make test-all   # tests (uv sync, then pytest)
 Sign in as root (`ROOT_LOGIN` / `ROOT_PASSWORD` from `.env`), then sign in to Telegram for the `api`, `upload` and
 `download` sessions in `/docs`, section **Telegram** ([docs/flows/auth.md](docs/flows/auth.md)). Flower: `FLOWER_USER` / `FLOWER_PASSWORD`.
 
-Production: `make up && make logs` builds the image locally. To run the published image instead:
-
-```bash
-export TCLOUD_IMAGE=ghcr.io/nikitkazxc/tcloud-backend:1.0.0
-docker compose -f docker-compose.prod.yml pull
-docker compose -f docker-compose.prod.yml up -d --no-build
-```
-
-Swagger is disabled there; Telegram sign-in happens on the frontend `/telegram` page
+Production: `make up && make logs` pulls `ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}` and starts it, nothing
+is built on the server (`make update` pulls a new release, `make build-local` builds from the sources as a fallback). The GHCR
+package must be public, or run `docker login ghcr.io` with a token that has `read:packages`. Full start: `make up` in
+`tcloud-backend`, then `tcloud-frontend`, then `tcloud-nginx`. Swagger is disabled there; Telegram sign-in happens on the frontend `/telegram` page
 ([docs/deployment.md](docs/deployment.md)). Local run without Docker: `make dev-up` + `make app` + `make worker-*`.
 
 Releases: Conventional Commits on `main` → release-please PR (`fix` → patch, `feat` → minor, `!` → major) → merge → tag, GitHub release and GHCR image `X.Y.Z`, `X.Y`, `latest`. `.env`, CI, releases and migrations are described in [docs/development.md](docs/development.md). Tests and load testing are in [docs/testing.md](docs/testing.md), production in [docs/deployment.md](docs/deployment.md). Docs index: [docs/README.md](docs/README.md).

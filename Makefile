@@ -1,4 +1,4 @@
-.PHONY: install install-test env app worker-download worker-prepare worker-telegram flower check format test test-integration test-api test-all test-cov test-docker dev-up dev-up-all dev-down up down logs load-up load-app load-workers load load-ui load-down
+.PHONY: install install-test env app worker-download worker-prepare worker-telegram flower check format test test-integration test-api test-all test-cov test-docker dev-up dev-up-all dev-down up update build-local down logs load-up load-app load-workers load load-ui load-down
 
 install:
 	uv sync
@@ -67,7 +67,14 @@ dev-down:
 PROD_COMPOSE = docker compose -f docker-compose.prod.yml
 
 up:
-	$(PROD_COMPOSE) up -d --build
+	$(PROD_COMPOSE) pull
+	$(PROD_COMPOSE) up -d
+
+update: up
+
+build-local:
+	docker build -t ghcr.io/nikitkazxc/tcloud-backend:local .
+	TCLOUD_VERSION=local $(PROD_COMPOSE) up -d
 
 down:
 	$(PROD_COMPOSE) down

@@ -9,7 +9,7 @@ tcloud: a FastAPI service that stores media (photo, video, audio, GIF) and other
 ## Commands
 
 ```bash
-make install / make env / make up / make logs   # then sign in as root and log in to Telegram on the frontend /telegram page (prod compose disables Swagger: empty APP_DOCS_URL/APP_REDOC_URL/APP_OPENAPI_URL; dev: /docs → Telegram; docs/deployment.md)
+make install / make env / make up / make update / make logs   # prod pulls ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}, never builds (make build-local = local build fallback); network tcloud_default fixed at 172.31.251.0/24, FORWARDED_ALLOW_IPS=172.31.251.0/24,172.31.250.0/24; then sign in as root and log in to Telegram on the frontend /telegram page (prod compose disables Swagger: empty APP_DOCS_URL/APP_REDOC_URL/APP_OPENAPI_URL; dev: /docs → Telegram; docs/deployment.md)
 make app                          # local uvicorn --reload (needs make dev-up: Postgres, RabbitMQ, Redis)
 make dev-up-all                   # everything in Docker (docker-compose.dev.yml, profile app; Flower on 127.0.0.1:5555, FLOWER_USER/FLOWER_PASSWORD, default tcloud/tcloud)
 make worker-download | worker-prepare | worker-telegram | flower   # local Celery workers and Flower
@@ -17,7 +17,7 @@ make test | test-integration | test-api | test-all | test-cov
 make test-docker                  # whole suite in Docker with ffmpeg (tests needing ffmpeg are skipped locally without it)
 make format                       # black + isort
 make check                        # pip-audit + migration checks
-# Release: release-please (.github/workflows/release-please.yml, release-please-config.json, .release-please-manifest.json) keeps a release PR from Conventional Commits (fix → patch, feat → minor, ! / BREAKING CHANGE → major; others no bump) that bumps pyproject.toml, uv.lock, CHANGELOG.md; merging it tags vX.Y.Z and calls release.yml (workflow_call; also on a manual v*.*.* tag) → ghcr.io/nikitkazxc/tcloud-backend:{version},{major}.{minor},latest; prod compose uses it via TCLOUD_IMAGE; AppSettings.VERSION reads pyproject.toml
+# Release: release-please (.github/workflows/release-please.yml, release-please-config.json, .release-please-manifest.json) keeps a release PR from Conventional Commits (fix → patch, feat → minor, ! / BREAKING CHANGE → major; others no bump) that bumps pyproject.toml, uv.lock, CHANGELOG.md; merging it tags vX.Y.Z and calls release.yml (workflow_call; also on a manual v*.*.* tag) → ghcr.io/nikitkazxc/tcloud-backend:{version},{major}.{minor},latest; prod compose uses it via TCLOUD_VERSION; AppSettings.VERSION reads pyproject.toml
 # CI: .github/workflows/ci.yml (push to main + PRs, concurrency cancels older runs, read-only token, actions pinned by SHA: tag map in docs/development.md; lint, test with Postgres/Redis/RabbitMQ/ffmpeg, audit); Dependabot: .github/dependabot.yml (monthly, one group per ecosystem, ≤ 2 open PRs)
 make load-up && make load-app && make load && make load-down   # locust stand with fake Telegram
 uv run alembic revision --autogenerate -m "msg"

@@ -61,7 +61,7 @@ Locally without ffmpeg the tests that need it are skipped; the full run is `make
 
 | Task | Commands | Where the code runs |
 |---|---|---|
-| Use the service | `make up` (and `make logs`) | everything in Docker, `docker-compose.prod.yml` |
+| Use the service | `make up` (and `make logs`) | everything in Docker, `docker-compose.prod.yml`, published GHCR image (`TCLOUD_VERSION`, default `latest`); `make build-local` builds it from the sources instead |
 | Edit code with auto-reload | `make dev-up`, then `make app` and the workers `make worker-*` | locally, only Postgres, RabbitMQ, Redis in Docker |
 | Everything in Docker from sources | `make dev-up-all` | `docker-compose.dev.yml`, profile `app`: API, three workers and Flower on `127.0.0.1:5555` (basic auth `FLOWER_USER` / `FLOWER_PASSWORD` from `.env`, `tcloud` / `tcloud` without them) |
 
@@ -107,7 +107,8 @@ The template is `.env.exemple`, `make env` fills in the secrets. Validation erro
 | `JWT_MAX_FAILED_LOGINS`, `JWT_LOCK_MINUTES` | `5`, `15` | account lockout after wrong passwords |
 | `RATE_LIMIT_ENABLED` | `true` | rate limiting (`429 rate_limited` + `Retry-After`), docs/security.md |
 | `RATE_LIMIT_<RULE>__LIMIT`, `RATE_LIMIT_<RULE>__WINDOW` | see docs/security.md | a rule as a pair; `JWT_SIGNIN_IP_LIMIT`/`JWT_SIGNIN_IP_WINDOW` were renamed to `RATE_LIMIT_SIGNIN_IP__LIMIT`/`__WINDOW` |
-| `FORWARDED_ALLOW_IPS` | `127.0.0.1` | IP/subnet of the reverse proxy that uvicorn trusts for `X-Forwarded-For`; never `*` |
+| `FORWARDED_ALLOW_IPS` | `127.0.0.1` in the image, `172.31.251.0/24,172.31.250.0/24` in `docker-compose.prod.yml` and `.env.exemple` | IPs/subnets of the reverse proxies that uvicorn trusts for `X-Forwarded-For` (backend network + `tcloud-edge`); never `*` |
+| `TCLOUD_VERSION` | `latest` | image tag `ghcr.io/nikitkazxc/tcloud-backend:X.Y.Z` used by `docker-compose.prod.yml` |
 | `POSTGRES_HOST`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | `tcloud` for the DB | PostgreSQL |
 | `POSTGRES_POOL_RECYCLE` | `1800` | after how many seconds the API pool recreates a connection (`POSTGRES_POOL_PRE_PING` was removed, docs/architecture.md) |
 | `RABBITMQ_HOST`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | `rabbitmq`, `tcloud` | broker |
