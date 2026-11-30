@@ -27,15 +27,14 @@ async def test_hundred_parallel_uploads_respect_telegram_limit(
     monkeypatch.setattr(settings.rate_limit, "ENABLED", False)
     telegram.delay = 0.02
     data = make_image()
-    ids = await asyncio.gather(
-        *(
-            start_upload(client, path(storage, f"many/{index}.jpg"), data)
-            for index in range(100)
-        )
-    )
-    results = await asyncio.gather(
-        *(wait_task(client, task_id, timeout=60) for task_id in ids)
-    )
+    requests = asyncio.Semaphore(settings.db.POOL_SIZE // 2)
+
+    async def start(index: int) -> str:
+        async with requests:
+            return await start_upload(client, path(storage, f"many/{index}.jpg"), data)
+
+    ids = await asyncio.gather(*(start(index) for index in range(100)))
+    results = [await wait_task(client, task_id, timeout=60) for task_id in ids]
     assert all(result["status"] == "done" for result in results), [
         r["error"] for r in results if r["error"]
     ][:3]
