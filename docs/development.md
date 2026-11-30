@@ -20,10 +20,25 @@ uv run alembic revision --autogenerate -m "msg"
 
 CI (`.github/workflows/ci.yml`, on push to `main` and on pull requests; `concurrency` cancels the previous run of the same branch): `lint` (black/isort `--check`), `test` (the whole `pytest` with Postgres, Redis, RabbitMQ and ffmpeg), `audit` (pip-audit). Dependabot (`.github/dependabot.yml`) updates uv, Docker, docker-compose and GitHub Actions once a month: all updates of an ecosystem (major, minor, patch) in one group, so one PR per ecosystem, at most 2 open.
 
-Release (`.github/workflows/release.yml`, on push of a `v*.*.*` tag): builds the `Dockerfile` and publishes the image to
+Releases are cut by release-please (`.github/workflows/release-please.yml`, on push to `main`; config
+`release-please-config.json`, current version in `.release-please-manifest.json`). It reads the Conventional Commit messages since
+the last release and keeps one open "chore(main): release X.Y.Z" PR that bumps `version` in `pyproject.toml` and the `tcloud`
+package in `uv.lock` and prepends the entry to `CHANGELOG.md`. Merging that PR creates the tag `vX.Y.Z` and the GitHub release;
+the same run then calls `release.yml` (`workflow_call`, input `tag`), because a tag pushed with `GITHUB_TOKEN` does not trigger
+other workflows. `APP_VERSION` defaults to the `pyproject.toml` version (`src/config/models/app.py`), so there is nothing else to sync.
+
+| Commit type | Version bump (from 1.x) | Changelog section |
+|---|---|---|
+| `fix:` | patch `1.0.1` | Bug Fixes |
+| `feat:` | minor `1.1.0` | Features |
+| `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer | major `2.0.0` | ⚠ BREAKING CHANGES |
+| `docs:`, `refactor:`, `test:`, `ci:`, `chore:` and others | none on their own (released with the next `feat`/`fix`) | hidden |
+
+To force a version, add a `Release-As: X.Y.Z` footer to a commit. Image build (`.github/workflows/release.yml`, from
+release-please or on a manually pushed `v*.*.*` tag): builds the `Dockerfile` and publishes the image to
 `ghcr.io/nikitkazxc/tcloud-backend` with the tags `{version}`, `{major}.{minor}` and `latest` and OCI labels (source, MIT,
-description); the token additionally gets `packages: write`. Cutting a version: bump `version` in `pyproject.toml` (and `uv.lock`) and
-the default `APP_VERSION` (`src/config/models/app.py`), extend `CHANGELOG.md`, then `git tag vX.Y.Z && git push --tags`.
+description); the image job token gets `packages: write`, the release-please job `contents: write` + `pull-requests: write`
+(the repository setting "Allow GitHub Actions to create and approve pull requests" must be on).
 
 The workflow token is read-only (`permissions: contents: read`). Actions are pinned by commit SHA, not by tag (a tag can
 be moved); there are no comments in the YAML, the mapping lives here. Dependabot updates the SHAs itself; on a manual version change the SHA
@@ -37,6 +52,7 @@ comes from `git ls-remote --tags https://github.com/{owner}/{repo} 'refs/tags/{t
 | `astral-sh/setup-uv` | `v10.4.0` | `1db35dd8eee11c5894872e0b383ae6c406cf738d` |
 | `docker/login-action` | `v4` (= `v4.8.0`) | `8aa5831fb8d48d8f76594c7ddde61ae58019f550` |
 | `docker/metadata-action` | `v6` (= `v6.2.0`) | `dc802804100637a589fabce1cb79ff13a1411302` |
+| `googleapis/release-please-action` | `v5` (= `v5.0.0`) | `45996ed1f6d02564a971a2fa1b5860e934307cf7` |
 | `docker/build-push-action` | `v7` (= `v7.4.0`) | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` |
 
 Locally without ffmpeg the tests that need it are skipped; the full run is `make test-docker`.

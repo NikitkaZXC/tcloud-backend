@@ -96,7 +96,7 @@ docker compose -f docker-compose.prod.yml up -d --no-build
 Swagger is disabled there; Telegram sign-in happens on the frontend `/telegram` page
 ([docs/deployment.md](docs/deployment.md)). Local run without Docker: `make dev-up` + `make app` + `make worker-*`.
 
-`.env`, CI, releases and migrations are described in [docs/development.md](docs/development.md). Tests and load testing are in [docs/testing.md](docs/testing.md), production in [docs/deployment.md](docs/deployment.md). Docs index: [docs/README.md](docs/README.md).
+Releases: Conventional Commits on `main` → release-please PR (`fix` → patch, `feat` → minor, `!` → major) → merge → tag, GitHub release and GHCR image `X.Y.Z`, `X.Y`, `latest`. `.env`, CI, releases and migrations are described in [docs/development.md](docs/development.md). Tests and load testing are in [docs/testing.md](docs/testing.md), production in [docs/deployment.md](docs/deployment.md). Docs index: [docs/README.md](docs/README.md).
 
 ## License
 

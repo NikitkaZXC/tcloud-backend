@@ -1,17 +1,21 @@
 import base64
 import binascii
+import tomllib
+from pathlib import Path
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import SettingsConfigDict
 
 from src.config.base import BaseSettings
 
+PYPROJECT = Path(__file__).parents[3] / "pyproject.toml"
+
 
 class AppSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="APP_")
 
     TITLE: str = "tcloud"
-    VERSION: str = "1.0.0"
+    VERSION: str = tomllib.loads(PYPROJECT.read_text())["project"]["version"]
     SECRET_KEY: SecretStr = Field(min_length=32)
     ENCRYPTION_KEY: SecretStr | None = None
     HOST: str = "0.0.0.0"

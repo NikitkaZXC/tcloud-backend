@@ -84,4 +84,4 @@ make install && make test-all   # тесты (uv sync, затем pytest)
 Прод: `make up && make logs` (или готовый образ `ghcr.io/nikitkazxc/tcloud-backend:1.0.0` через `TCLOUD_IMAGE`, [docs/deployment.md](docs/deployment.md)). Swagger там выключен, вход в Telegram делается на странице `/telegram` фронтенда
 ([docs/deployment.md](docs/deployment.md)). Локальный запуск без Docker: `make dev-up` + `make app` + `make worker-*`.
 
-Описание `.env`, CI и миграций — в [docs/development.md](docs/development.md). Тесты и нагрузка — в [docs/testing.md](docs/testing.md), прод — в [docs/deployment.md](docs/deployment.md). Указатель документации — [docs/README.md](docs/README.md).
+Релизы: Conventional Commits в `main` → PR от release-please (`fix` → patch, `feat` → minor, `!` → major) → merge → тег, GitHub-релиз и образ GHCR `X.Y.Z`, `X.Y`, `latest`. Описание `.env`, CI, релизов и миграций — в [docs/development.md](docs/development.md). Тесты и нагрузка — в [docs/testing.md](docs/testing.md), прод — в [docs/deployment.md](docs/deployment.md). Указатель документации — [docs/README.md](docs/README.md).
