@@ -76,6 +76,8 @@ files live in `./data/` (default paths `data/session/...`, `data/tmp`; in Docker
 For `make app` the hosts in `.env` must be `127.0.0.1` (`POSTGRES_HOST`, `CLAMAV_HOST`, `RABBITMQ_HOST`, `REDIS_HOST`),
 compose sets its own.
 
+Code graph for navigation: `graphify-out/`, local and gitignored (build: `graphify extract . --code-only && graphify cluster-only . --no-label`; `graphify query "<question>"`; refresh with `graphify update .` after code changes, CLAUDE.md).
+
 ## Migrations
 
 Alembic, `src/infrastructure/database/migrations/` (the revision list is in database.md). In Docker they are applied by

@@ -6,6 +6,10 @@ This file provides guidance to Claude Code when working with code in this reposi
 
 tcloud: a FastAPI service that stores media (photo, video, audio, GIF) and other files of any type (non-media is served only as a sandboxed attachment: `attachment` + `nosniff` + CSP `sandbox`, docs/security.md) in private Telegram channels ("storages") through a Telegram **user** account (Telethon). Every file has a UUID and a path `tcloud/{storage uuid}/{folders}/{name}`; PostgreSQL keeps the index. Python 3.14, managed with `uv`. Structure and rules mirror `~/Desktop/nextgate/nextgate-backend`. Detailed docs (English; write new docs in English) are in `docs/` (index `docs/README.md`); `README.md` is English with a Russian copy in `README.ru.md` (keep both in sync). MIT license.
 
+## Navigation
+
+Code graph (graphify, AST only, no LLM) in `graphify-out/`: local, gitignored, never committed. Before writing any code: if `graphify-out/graph.json` is missing, build it first (`graphify extract . --code-only && graphify cluster-only . --no-label`); only then orient via `graphify-out/GRAPH_REPORT.md`, `graphify query "<question>"`, `graphify explain "<Node>"`, `graphify path "A" "B"`, then grep/Read for details. After code changes refresh it locally with `graphify update .` (`--force` after deleting code; it stays code-only via `graphify-out/.graphify_build.json`).
+
 ## Commands
 
 ```bash
