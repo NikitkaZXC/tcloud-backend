@@ -110,7 +110,7 @@ services:
       rabbitmq: {condition: service_healthy}
 
   postgres:
-    image: postgres:18
+    image: postgres:19
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tcloud}
       POSTGRES_USER: ${POSTGRES_USER:-tcloud}
