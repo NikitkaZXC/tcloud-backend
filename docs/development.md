@@ -28,14 +28,18 @@ package in `uv.lock` and prepends the entry to `CHANGELOG.md`. Merging that PR c
 the same run then calls `release.yml` (`workflow_call`, input `tag`), because a tag pushed with `GITHUB_TOKEN` does not trigger
 other workflows. `APP_VERSION` defaults to the `pyproject.toml` version (`src/config/models/app.py`), so there is nothing else to sync.
 
-| Commit type | Version bump (from 1.x) | Changelog section |
+Every release bumps only the patch version (`"versioning": "always-bump-patch"` in `release-please-config.json`):
+1.0.0 → 1.0.1 → 1.0.2, whatever the commit types.
+
+| Commit type | Release | Changelog section |
 |---|---|---|
-| `fix:` | patch `1.0.1` | Bug Fixes |
-| `feat:` | minor `1.1.0` | Features |
-| `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer | major `2.0.0` | ⚠ BREAKING CHANGES |
+| `fix:` | next patch | Bug Fixes |
+| `feat:` | next patch | Features |
+| `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer | next patch | ⚠ BREAKING CHANGES |
 | `docs:`, `refactor:`, `test:`, `ci:`, `chore:` and others | none on their own (released with the next `feat`/`fix`) | hidden |
 
-To force a version, add a `Release-As: X.Y.Z` footer to a commit. Image build (`.github/workflows/release.yml`, from
+To cut a minor or major release, put `Release-As: X.Y.Z` in a commit body, e.g.
+`git commit --allow-empty -m "chore: release 1.1.0" -m "Release-As: 1.1.0"`. Image build (`.github/workflows/release.yml`, from
 release-please or on a manually pushed `v*.*.*` tag): builds the `Dockerfile` and publishes the image to
 `ghcr.io/nikitkazxc/tcloud-backend` with the tags `{version}`, `{major}.{minor}` and `latest` and OCI labels (source, MIT,
 description); the image job token gets `packages: write`, the release-please job `contents: write` + `pull-requests: write`
