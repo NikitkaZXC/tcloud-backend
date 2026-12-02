@@ -6,7 +6,7 @@ x-logging: &logging
 
 services:
   postgres:
-    image: postgres:18
+    image: postgres:19
     logging: *logging
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tcloud}
