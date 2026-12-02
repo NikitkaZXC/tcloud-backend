@@ -23,7 +23,7 @@ make test-docker                  # whole suite in Docker with ffmpeg (tests nee
 make format                       # black + isort
 make check                        # pip-audit + migration checks
 # Release: release-please (.github/workflows/release-please.yml, release-please-config.json, .release-please-manifest.json) keeps a release PR from Conventional Commits (`versioning: always-bump-patch`: every release bumps only the patch, 1.0.0 → 1.0.1, even for feat / ! / BREAKING CHANGE; only fix/feat/! trigger a release; minor/major only via a `Release-As: X.Y.Z` line in a commit body) that bumps pyproject.toml, uv.lock, CHANGELOG.md; merging it tags vX.Y.Z and calls release.yml (workflow_call; also on a manual v*.*.* tag) → ghcr.io/nikitkazxc/tcloud-backend:{version},{major}.{minor},latest; prod compose uses it via TCLOUD_VERSION; AppSettings.VERSION reads pyproject.toml
-# CI: .github/workflows/ci.yml (push to main + PRs, concurrency cancels older runs, read-only token, actions pinned by SHA with a `# vX.Y.Z` comment, tag map in docs/development.md; lint, test with Postgres/Redis/RabbitMQ/ffmpeg, audit); Dependabot: .github/dependabot.yml (monthly, one group per ecosystem, ≤ 2 open PRs)
+# CI: .github/workflows/ci.yml (push to main + PRs, concurrency cancels older runs, read-only token, actions pinned by SHA with a `# vX.Y.Z` comment, tag map in docs/development.md; lint, test with Postgres/Redis/RabbitMQ/ffmpeg, audit)
 make load-up && make load-app && make load && make load-down   # locust stand with fake Telegram
 uv run alembic revision --autogenerate -m "msg"
 ```
