@@ -32,8 +32,14 @@ class StorageRepository:
         )
         return list(result.all())
 
-    async def create(self, chat_id: int) -> StorageDB:
-        storage = StorageDB(tg_chat_id=chat_id)
+    async def owned_ids(self, user_id: UUID) -> list[UUID]:
+        result = await self._session.scalars(
+            select(StorageDB.id).where(StorageDB.owner_id == user_id)
+        )
+        return list(result.all())
+
+    async def create(self, chat_id: int, owner_id: UUID | None = None) -> StorageDB:
+        storage = StorageDB(tg_chat_id=chat_id, owner_id=owner_id)
         self._session.add(storage)
         await self._session.flush()
         return storage

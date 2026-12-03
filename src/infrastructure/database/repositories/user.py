@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infrastructure.database.models import FolderGrantDB, UserDB
@@ -39,21 +39,33 @@ class UserRepository:
         )
 
     async def get_by_login(self, login: str) -> UserDB | None:
-        return await self._session.scalar(select(UserDB).where(UserDB.login == login))
+        return await self._session.scalar(
+            select(UserDB).where(func.lower(UserDB.login) == func.lower(login))
+        )
+
+    async def count_pending(self) -> int:
+        return await self._session.scalar(
+            select(func.count()).select_from(UserDB).where(UserDB.pending)
+        )
 
     async def get_root(self) -> UserDB | None:
         return await self._session.scalar(
             select(UserDB).where(UserDB.role == UserRole.ROOT)
         )
 
-    async def get_all(self) -> list[UserDB]:
-        result = await self._session.scalars(
-            select(UserDB).order_by(UserDB.created_at, UserDB.id)
-        )
+    async def get_all(self, pending: bool | None = None) -> list[UserDB]:
+        statement = select(UserDB).order_by(UserDB.created_at, UserDB.id)
+        if pending is not None:
+            statement = statement.where(UserDB.pending.is_(pending))
+        result = await self._session.scalars(statement)
         return list(result.all())
 
-    async def create(self, login: str, password_hash: str, role: str) -> UserDB:
-        user = UserDB(login=login, password_hash=password_hash, role=role)
+    async def create(
+        self, login: str, password_hash: str, role: str, pending: bool = False
+    ) -> UserDB:
+        user = UserDB(
+            login=login, password_hash=password_hash, role=role, pending=pending
+        )
         self._session.add(user)
         await self._session.flush()
         return user
