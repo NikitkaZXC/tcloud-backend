@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from loguru import logger
 
 from src.application.exception import FileTooLargeError, SizeMismatchError
+from src.application.services.task import drop_archive
 from src.application.services.webhook import notify
 from src.config import settings
 from src.infrastructure.cache import TaskStore
@@ -187,10 +188,8 @@ async def drop_link_archives(
             try:
                 if task["status"] not in TaskStatus.finished():
                     await cancel_task(store, task["id"], spawn)
-                elif (task.get("archive") or {}).get("path"):
-                    Path(task["archive"]["path"]).unlink(missing_ok=True)
-                    await store.forget_archive(task["archive"]["path"])
-                    await store.deactivate(f"archive:{task['id']}")
+                else:
+                    await drop_archive(store, task)
                 dropped += 1
             except Exception:
                 logger.exception(

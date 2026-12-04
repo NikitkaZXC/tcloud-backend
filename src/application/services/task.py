@@ -14,6 +14,7 @@ from src.application.exception import (
 from src.application.schemas import (
     Actor,
     FileServiceRead,
+    TaskClearServiceRead,
     TaskCountsServiceRead,
     TaskListServiceRead,
     TaskServiceRead,
@@ -22,7 +23,7 @@ from src.application.schemas import (
     TaskWarningServiceRead,
     task_warning,
 )
-from src.application.services.access import visible
+from src.application.services.access import require_root, visible
 from src.infrastructure.cache import TaskStore
 from src.infrastructure.database.repositories import FileRepository
 from src.infrastructure.enums import TaskSource, TaskStatus, TaskStep
@@ -50,6 +51,14 @@ VIEW_FIELDS = (
     "created_at",
     "updated_at",
 )
+
+
+async def drop_archive(store: TaskStore, task: dict) -> None:
+    path = (task.get("archive") or {}).get("path")
+    if path:
+        Path(path).unlink(missing_ok=True)
+        await store.forget_archive(path)
+        await store.deactivate(f"archive:{task['id']}")
 
 
 class TaskService:
@@ -204,6 +213,26 @@ class TaskService:
         return TaskCountsServiceRead(
             total=len(statuses), by_status=dict(Counter(statuses))
         )
+
+    async def clear(
+        self, actor: Actor, statuses: list[str], all_users: bool = False
+    ) -> TaskClearServiceRead:
+        if all_users:
+            require_root(actor)
+        owners = await self._store.user_ids() if all_users else [str(actor.user_id)]
+        deleted = 0
+        for owner in owners:
+            tasks = await self._store.get_many(
+                await self._store.user_task_ids(owner),
+                ("user_id", "status", "batch_id", "archive"),
+            )
+            for task in tasks:
+                if task.get("status") not in statuses:
+                    continue
+                if await self._store.drop_finished(task, statuses):
+                    deleted += 1
+                    await drop_archive(self._store, task)
+        return TaskClearServiceRead(deleted=deleted)
 
     async def get_many(self, actor: Actor, task_ids: list) -> TaskListServiceRead:
         tasks = await self._store.get_many(

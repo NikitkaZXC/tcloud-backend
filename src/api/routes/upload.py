@@ -11,6 +11,8 @@ from src.api.schemas import (
     BatchResponse,
     MagnetCreate,
     PriorityUpdate,
+    TaskClearParams,
+    TaskClearResponse,
     TaskCountsResponse,
     TaskListParams,
     TaskListResponse,
@@ -312,6 +314,23 @@ async def get_tasks(
     if params.batch_id:
         return await task_service.get_batch(actor, params.batch_id)
     return await task_service.get_many(actor, list(dict.fromkeys(params.ids)))
+
+
+@router.delete(
+    path="/tasks",
+    dependencies=[
+        Depends(rate_limit_by_user("task_clear", settings.rate_limit.TASK_CLEAR_USER))
+    ],
+    name="tasks:clear",
+    summary="Remove your finished tasks with the given statuses; all_users=true (root) for everyone",
+    status_code=status.HTTP_200_OK,
+)
+async def clear_tasks(
+    params: Annotated[TaskClearParams, Query()],
+    actor: Actor = Depends(get_actor),
+    task_service: TaskService = Depends(get_service_task),
+) -> TaskClearResponse:
+    return await task_service.clear(actor, params.status, params.all_users)
 
 
 @router.get(

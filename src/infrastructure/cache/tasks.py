@@ -217,6 +217,19 @@ redis.call('ZREM', KEYS[1], ARGV[1])
 if redis.call('ZCARD', KEYS[1]) == 0 then redis.call('SREM', KEYS[2], ARGV[2]) end
 """
 
+DROP_FINISHED = FIELD + """
+local status = field('status')
+for i = 2, #ARGV do
+    if status == ARGV[i] then
+        redis.call('DEL', KEYS[1])
+        redis.call('ZREM', KEYS[2], ARGV[1])
+        if KEYS[3] then redis.call('LREM', KEYS[3], 0, ARGV[1]) end
+        return 1
+    end
+end
+return 0
+"""
+
 
 def encode(value) -> str:
     return json.dumps(value, default=str, ensure_ascii=False)
@@ -321,6 +334,19 @@ class TaskStore:
 
     async def user_task_ids(self, user_id: UUID | str) -> list[str]:
         return await self._redis.zrange(self._key("user_tasks", user_id), 0, -1)
+
+    async def user_ids(self) -> list[str]:
+        pattern = self._key("user_tasks", "*")
+        return [
+            key.rpartition(":")[2]
+            async for key in self._redis.scan_iter(match=pattern, count=1000)
+        ]
+
+    async def drop_finished(self, task: dict, statuses: list[str]) -> bool:
+        keys = [self._key("task", task["id"]), self._key("user_tasks", task["user_id"])]
+        if task.get("batch_id"):
+            keys.append(self._key("batch", task["batch_id"]))
+        return bool(await self._run(DROP_FINISHED, keys, task["id"], *statuses))
 
     async def batch(self, batch_id: UUID) -> list[str]:
         return await self._redis.lrange(self._key("batch", batch_id), 0, -1)

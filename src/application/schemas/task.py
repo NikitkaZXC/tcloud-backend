@@ -91,6 +91,10 @@ class TaskCountsServiceRead(BaseModel):
     by_status: dict[str, int]
 
 
+class TaskClearServiceRead(BaseModel):
+    deleted: int
+
+
 class TaskListServiceRead(BaseModel):
     items: list[TaskServiceRead]
     summary: TaskSummaryServiceRead

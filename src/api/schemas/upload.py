@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
@@ -5,6 +6,7 @@ from pydantic import BaseModel, Field, model_validator
 from src.api.schemas.base import RequestBody
 from src.application.schemas import (
     BatchServiceRead,
+    TaskClearServiceRead,
     TaskCountsServiceRead,
     TaskListServiceRead,
     TaskServiceRead,
@@ -60,6 +62,15 @@ class TaskListParams(BaseModel):
         if bool(self.batch_id) == bool(self.ids):
             raise ValueError("give batch_id or ids")
         return self
+
+
+class TaskClearParams(BaseModel):
+    status: list[Literal["failed", "cancelled", "done"]] = Field(min_length=1)
+    all_users: bool = False
+
+
+class TaskClearResponse(TaskClearServiceRead):
+    pass
 
 
 class TaskCountsResponse(TaskCountsServiceRead):
