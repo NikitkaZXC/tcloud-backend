@@ -10,6 +10,7 @@ from src.api.dependencies import (
     rate_limit_by_ip,
     rate_limit_by_user,
 )
+from src.api.dependencies.rate_limit import ip_bucket
 from src.application.exception import RateLimitedError
 from src.config import settings
 from src.config.models import RateLimitRule
@@ -85,3 +86,18 @@ def test_rules_from_env(monkeypatch):
     loaded = RateLimitSettings()
     assert (loaded.API_USER.limit, loaded.API_USER.window) == (7, 30)
     assert loaded.ENABLED is False
+
+
+@pytest.mark.parametrize(
+    ("host", "bucket"),
+    [
+        ("203.0.113.7", "203.0.113.7"),
+        ("::ffff:203.0.113.7", "203.0.113.7"),
+        ("2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::/64"),
+        ("2001:db8:1:2::1", "2001:db8:1:2::/64"),
+        ("2001:db8:1:3::1", "2001:db8:1:3::/64"),
+        ("testclient", "testclient"),
+    ],
+)
+def test_ipv6_clients_share_a_slash_64_bucket(host, bucket):
+    assert ip_bucket(host) == bucket

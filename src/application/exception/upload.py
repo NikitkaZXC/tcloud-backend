@@ -119,3 +119,9 @@ class TooManyUploadSessionsError(TCloudError):
     """Raised when a user already has the maximum number of open upload sessions."""
 
     code = "too_many_upload_sessions"
+
+
+class ScanBypassForbiddenError(TCloudError):
+    """Raised when a non-admin asks to skip or relax the antivirus scan."""
+
+    code = "scan_bypass_forbidden"

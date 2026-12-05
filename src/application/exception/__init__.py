@@ -25,6 +25,7 @@ from .folder import (
 )
 from .storage import (
     StorageBusyError,
+    StorageLimitError,
     StorageNotFoundError,
     StoragePhotoNotFoundError,
 )
@@ -36,6 +37,7 @@ from .upload import (
     FileTooLargeError,
     LengthRequiredError,
     OffsetMismatchError,
+    ScanBypassForbiddenError,
     SendQuotaExceededError,
     SizeMismatchError,
     TaskCancelledError,
@@ -57,11 +59,16 @@ from .user import (
     GrantNotFoundError,
     InvalidCredentialsError,
     InvalidRefreshTokenError,
+    LoginTakenError,
     NotAuthenticatedError,
     RateLimitedError,
+    RegistrationClosedError,
+    RegistrationThrottledError,
     UserBlockedError,
     UserExistsError,
     UserNotFoundError,
+    UserNotPendingError,
+    UserPendingError,
     UserSessionNotFoundError,
 )
 
@@ -120,4 +127,11 @@ __all__ = [
     "UserExistsError",
     "UserNotFoundError",
     "UserSessionNotFoundError",
+    "LoginTakenError",
+    "RegistrationClosedError",
+    "RegistrationThrottledError",
+    "UserNotPendingError",
+    "UserPendingError",
+    "StorageLimitError",
+    "ScanBypassForbiddenError",
 ]

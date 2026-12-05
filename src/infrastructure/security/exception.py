@@ -23,3 +23,21 @@ class DecryptionError(TCloudError):
     """Raised when an encrypted file cannot be authenticated with the server key."""
 
     code = "decryption_failed"
+
+
+class PowInvalidError(TCloudError):
+    """Raised when a registration proof-of-work is malformed, forged or wrong."""
+
+    code = "pow_invalid"
+
+
+class PowExpiredError(TCloudError):
+    """Raised when a registration proof-of-work challenge has expired."""
+
+    code = "pow_expired"
+
+
+class PowReusedError(TCloudError):
+    """Raised when a registration proof-of-work challenge was already used."""
+
+    code = "pow_reused"

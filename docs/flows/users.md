@@ -1,6 +1,6 @@
 # Users, roles and folder access
 
-Every request to `/api` comes from a user. There is no self sign-up: users are created by root and admin.
+Every request to `/api` comes from a user. Users are created by root and admin, or register themselves and wait for approval ("Registration").
 A user signs in with a login and a password, there is no email.
 
 ## Roles
@@ -9,12 +9,13 @@ A user signs in with a login and a password, there is no email.
 |---|---|---|
 | `root` | a single one, set by `ROOT_LOGIN` / `ROOT_PASSWORD` in `.env` | everything: Telegram sign-in (`/api/telegram`), creating and deleting admins, everything an admin can do |
 | `admin` | created by root | storages (create, delete, title, photo), all folders, files and tasks, users with the `user` role: create, block, reset password, grants, API keys; their own API keys |
-| `user` | created by root and admin | only the folders of their grants and only their own upload tasks |
+| `user` | created by root and admin, or self-registered and approved | only the folders of their grants and only their own upload tasks |
 
 An admin cannot create, change or delete another admin and cannot touch root. Root is not changed or deleted through the API:
 on every API start the root row in `users` is created or updated from `.env`. If `ROOT_PASSWORD`
 changed, the hash is updated and all root sessions are terminated. If `ROOT_LOGIN` is already taken by another user, the API does not
-start (`user_exists`). One's own account (role, blocking, deletion) cannot be changed through `/api/users`, one's own
+start (`user_exists`): this also covers a self-registered user who took that login (any case) before
+`ROOT_LOGIN` was changed to it; rename or delete that user first. Registration itself refuses the configured `ROOT_LOGIN` (`409 login_taken`). One's own account (role, blocking, deletion) cannot be changed through `/api/users`, one's own
 password is changed through `POST /api/auth/password`. Root's password is changed only in `.env`.
 
 ## Sign-in: JWT in HttpOnly cookies
@@ -26,6 +27,9 @@ The scheme is the same as in nextgate-backend.
   `Secure` (on by default: `JWT_SECURE=false` is needed for http without TLS, for example in Safari or in scripts).
   `login` is 1–64 characters, `password` 1–256, otherwise `422` even before the per-login limit: a huge login never becomes
   a Redis key `rate_limit:signin_login:…`.
+- Logins are case-insensitive: `Bob` signs in as `bob`, and the two cannot coexist (`ux_users_login_lower`); the stored spelling is kept.
+- A pending user (self-registered, not approved) gets `403 user_pending` only after the right password, no cookies;
+  a wrong password is the usual `401` and counts towards the lockout.
 - A blocked user gets the same `401 invalid_credentials` at sign-in as for a wrong password
   (the password is still checked with argon2, the response time is the same): the answer does not reveal that the password is right and
   the account is blocked. `403 user_blocked` stays for already issued cookies, refresh and API keys.
@@ -142,7 +146,8 @@ work again after unblocking).
 
 | Request | What |
 |---|---|
-| `GET /api/users`, `GET /api/users/{id}` | list and detail (admin) |
+| `GET /api/users[?pending=true\|false]`, `GET /api/users/{id}` | list (optionally only pending or only approved) and detail (admin); every user has `pending` |
+| `POST /api/users/{id}/approve` | approve a self-registered user → `200` user; `409 user_not_pending`, `404 user_not_found`; the same rules as `PATCH` (admin approves `user`, root approves admins, not oneself). Rejecting = `DELETE /api/users/{id}`, which frees the login |
 | `POST /api/users` `{"login", "password", "role": "user"\|"admin"}` | create; only root creates `admin` |
 | `PATCH /api/users/{id}` `{"role"?, "blocked"?, "password"?}` | role change, blocking, password reset: each of them terminates all the user's sessions; a role or password change also deletes the API keys |
 | `DELETE /api/users/{id}` | delete together with sessions, keys and grants |
@@ -156,7 +161,61 @@ The cancel runs after the commit and for each session and task separately: an er
 affect the others, the request succeeds anyway. A task with `callback_url` moved to `cancelled` gets a final webhook, as with `POST /api/tasks/{id}/cancel`
 (`temp.cancel_task` → `webhook.notify`).
 
-A login has 3–64 characters `A-Z a-z 0-9 _ . -`, a password 8 to 256 characters, the hash is argon2.
+A login has 3–64 characters `A-Z a-z 0-9 _ . -` (unique ignoring case), a password 8 to 256 characters, the hash is argon2.
+
+## Registration
+
+Anyone can register; the account waits for approval and has no rights until then (and afterwards only what grants
+and own storages give, flows/storages.md "Owners").
+
+1. `GET /api/auth/register/challenge` (public, `REGISTER_CHALLENGE_IP`) → `200 {"challenge", "difficulty", "expires_at"}`.
+   `challenge` is `{nonce}.{expires_at}.{difficulty}.{signature}`: 32 hex chars of random nonce, the expiry as Unix seconds,
+   the number of bits, and HMAC-SHA256 (hex) of `{nonce}.{expires_at}.{difficulty}` with a key derived from `APP_SECRET_KEY`
+   (HKDF, info `tcloud-register-pow`). Nothing is stored on the server.
+2. The client finds any `solution` (a string of 1–64 characters, usually a decimal counter) such that
+   `SHA-256(UTF-8(challenge + ":" + solution))` starts with `difficulty` zero bits, and treats the challenge as opaque.
+3. `POST /api/auth/register` `{"login", "password", "challenge", "solution"}` (any other field → `422`) → `202 {"status": "pending"}`.
+   Checks in this order: the proof-of-work (`400 pow_invalid` for a malformed, forged or too easy challenge or a wrong solution,
+   `400 pow_expired`, `409 pow_reused`: each challenge is accepted once, Redis `SET NX` with the remaining lifetime as TTL), `REGISTER_IP`
+   (`429 rate_limited`), the taken-login pause (`429 registration_throttled`), the pending cap (`503 registration_closed`
+   when `APP_MAX_PENDING_USERS` (100) accounts already wait), argon2, then the insert (`409 login_taken` for a login taken in any case or the
+   configured `ROOT_LOGIN`; a concurrent insert of the same login hits the unique index and gets the same `409`).
+4. An admin (or root) lists `GET /api/users?pending=true`, approves with `POST /api/users/{id}/approve` or rejects with `DELETE /api/users/{id}`.
+
+Difficulty: `APP_REGISTER_POW_BITS` (17), `APP_REGISTER_POW_TTL` (300 s). 2^17 ≈ 131 000 hashes on average; WebCrypto
+`crypto.subtle.digest` in a browser loop with `await` runs at roughly 100 000–300 000 hashes per second on a laptop, so ≈ 0.5–1.5 s,
+a phone a few seconds; the time is geometric, so some challenges take 3–4× the mean. Each extra bit doubles it. A challenge
+stays valid only if its `difficulty` is at least the current setting, so raising it invalidates outstanding challenges.
+If Redis is down, replay is not checked (logged) and a valid, unexpired, signed solution is accepted: the pending cap
+in the DB stays the backstop (the cap is a soft limit, parallel requests may overshoot it by a few).
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API (routes/auth.py)
+    participant S as UserService
+    participant R as Redis
+    participant D as PostgreSQL
+    participant M as Admin
+    C->>A: GET /auth/register/challenge
+    A-->>C: challenge, difficulty, expires_at
+    C->>C: find solution: SHA-256(challenge:solution) has difficulty zero bits
+    C->>A: POST /auth/register {login, password, challenge, solution}
+    A->>S: check_challenge: signature, expiry, bits, hash
+    S->>R: SET NX rate_limit:pow:{nonce}
+    A->>R: REGISTER_IP limit
+    S->>R: register_taken over the limit? → 429
+    S->>D: count pending < APP_MAX_PENDING_USERS? → else 503
+    S->>S: argon2(password)
+    S->>D: INSERT user role=user pending=true (409 login_taken on clash)
+    A-->>C: 202 {"status": "pending"}
+    C->>A: POST /auth/signin
+    A-->>C: 403 user_pending
+    M->>A: POST /users/{id}/approve
+    A->>D: pending = false
+    C->>A: POST /auth/signin
+    A-->>C: 204 + cookies
+```
 
 ## Folder grants
 

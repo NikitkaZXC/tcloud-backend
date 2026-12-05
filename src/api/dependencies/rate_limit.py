@@ -1,3 +1,4 @@
+import ipaddress
 from collections.abc import Awaitable, Callable
 
 from fastapi import Depends, Request
@@ -13,8 +14,20 @@ from src.infrastructure.background import AppRuntime
 from src.infrastructure.cache import RateLimitStore
 
 
+def ip_bucket(host: str) -> str:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if ip.version == 6 and ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    if ip.version == 6:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
 def client_ip(request: Request) -> str:
-    return request.client.host if request.client is not None else "unknown"
+    return ip_bucket(request.client.host) if request.client is not None else "unknown"
 
 
 class RateLimiter:

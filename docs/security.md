@@ -9,7 +9,19 @@
   `cryptography` objects, not PEM strings): signing a token at sign-in and refresh takes ~0.8 ms instead of ~72 ms, verifying ~83 µs
   instead of ~100 µs. New keys are picked up by a restart.
 - Rights are checked on every request against the DB (role, blocking, folder grants), not from the token contents.
-- There is no sign-up; Telegram sessions (`/api/telegram`) are root-only.
+- Self-registration (`POST /api/auth/register`) is always on and approval-gated: a new account is a `user` with
+  `pending=true` and no rights, it cannot sign in (`403 user_pending` after the right password; token, refresh and API key checks
+  reject pending users next to blocked ones, `user_auth.check_active`) until an admin or root approves it
+  (flows/users.md, "Registration"). Logins are case-insensitive (`ux_users_login_lower`). Telegram sessions (`/api/telegram`) are root-only.
+- Registration abuse layers, cheapest first: a stateless proof-of-work challenge (HMAC-signed with a key derived from
+  `APP_SECRET_KEY`, single use in Redis), then the per-IP limit `REGISTER_IP`, then the system-wide cap on taken-login answers
+  `REGISTER_TAKEN`, then the DB-counted cap `APP_MAX_PENDING_USERS` (`503 registration_closed`, works without Redis), and only then argon2 and
+  the insert. A body without a valid proof-of-work never reaches the rate limits or the password hash.
+- Registration reveals whether a login is taken (`409 login_taken`, the owner's decision). Mitigations: the proof-of-work
+  per request, `REGISTER_IP`, and `REGISTER_TAKEN` (30 taken answers per hour for the whole system): once exceeded, **every**
+  registration answers `429 registration_throttled` with `Retry-After` before the login is looked up, until the window passes.
+  The trade-off: during such a pause honest users wait too, even with a free login. The password is hashed before the
+  lookup, so a taken and a free login take the same time. The configured `ROOT_LOGIN` (any case) always answers `login_taken`.
 - Sign-in is limited per IP and per login (rate limiting, below) on top of the account lockout.
 - Account lockout: after `JWT_MAX_FAILED_LOGINS` (5) wrong passwords in a row, sign-in to that account is closed for
   `JWT_LOCK_MINUTES` (15) min (`429 account_locked`) from any IP, the owner's included. Cookies and
@@ -17,6 +29,12 @@
   not `root`/`admin`**: anyone who knows the login can lock root again every 15 min with five attempts. To lift it earlier:
   change `ROOT_LOGIN` in `.env` and restart the API (root is renamed, the login is synced at startup) or run
   `UPDATE users SET locked_until = NULL WHERE role = 'root'`.
+- The lockout does not reveal which logins exist: wrong passwords for an unknown login are counted in Redis
+  (`rate_limit:signin_fail:{sha256(lower(login))}`, redis.md) and lock the same way after `JWT_MAX_FAILED_LOGINS`
+  (`429 account_locked` with `retry_after`), and a locked sign-in still runs argon2 (against a dummy hash), so locked and
+  unlocked, known and unknown answers take the same time. Known limits: the unknown-login counter expires 24 h after the
+  last failure (a real user's counter lives until a successful sign-in), and if Redis is down unknown logins just get `401`
+  (fail open).
 - The port is published only on `127.0.0.1`. Postgres and ClamAV are not exposed.
 
 ## Rate limiting
@@ -41,6 +59,9 @@
 |---|---|---|---|
 | `SIGNIN_IP` | 20 / 60 s | IP | `POST /api/auth/signin` |
 | `SIGNIN_LOGIN` | 10 / 900 s | login | `POST /api/auth/signin` (`RateLimiter.hit` from the body) |
+| `REGISTER_IP` | 5 / 3600 s | IP | `POST /api/auth/register`, checked after the proof-of-work (`RateLimiter.hit`) |
+| `REGISTER_CHALLENGE_IP` | 30 / 60 s | IP | `GET /api/auth/register/challenge` |
+| `REGISTER_TAKEN` | 30 / 3600 s | the whole system | `POST /api/auth/register` answers `409 login_taken`: over the limit every registration gets `429 registration_throttled` (above) |
 | `REFRESH_IP` | 60 / 60 s | IP | `POST /api/auth/refresh`, `POST /api/auth/logout` (separate counters) |
 | `HEALTH_IP` | 120 / 60 s | IP | `GET /api/health` |
 | `TELEGRAM_LOGIN_USER` | 10 / 600 s | user | `POST /api/telegram/{session}/qr`, `/code`, `/sign-in`, `/password` |
@@ -55,7 +76,9 @@
 | `FILE_READ_USER` | 3000 / 60 s | user | `GET /api/files/{id}/download`, `/files/{id}/thumb`, `/tasks/{id}/archive`, instead of the shared rule, so that the grid of a big folder does not hit 429 |
 | `API_USER` | 1200 / 60 s | user | every other signed-in endpoint (routers users, telegram, settings, storages, folders, uploads/tasks, files; `GET /api/account`; `/auth/logout/all`, `/auth/sessions*`, `/auth/password`), on top of their own rules |
 
-The client IP is `request.client.host`. uvicorn takes it from `X-Forwarded-For` only from the addresses in
+The client IP is `request.client.host`; IP limits key IPv6 clients by their `/64` network (one end site usually owns a
+whole `/64`, so per-address keys would be free to rotate) and IPv4-mapped IPv6 (`::ffff:a.b.c.d`) as the IPv4 address
+(`rate_limit.ip_bucket`). Sessions still store the full address. uvicorn takes it from `X-Forwarded-For` only from the addresses in
 `FORWARDED_ALLOW_IPS` (`127.0.0.1` in the image). `docker-compose.prod.yml` defaults it to the fixed subnets of the
 backend network and `tcloud-edge` (`172.31.251.0/24,172.31.250.0/24`), where the frontend nginx and the TLS edge live; **never `*`**: otherwise a client forges its IP through `X-Forwarded-For`
 and bypasses the IP limits. Until it is set, all clients behind the proxy share one IP (IP limits are shared by everyone).

@@ -1,3 +1,6 @@
+from datetime import datetime
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from src.api.schemas.base import RequestBody
@@ -21,6 +24,23 @@ from src.utilities.formatters import (
 class SignIn(RequestBody):
     login: str = Field(min_length=1, max_length=64)
     password: Password
+
+
+class Register(RequestBody):
+    login: UserLogin
+    password: UserPassword
+    challenge: str = Field(min_length=1, max_length=256)
+    solution: str = Field(min_length=1, max_length=64)
+
+
+class RegisterChallengeResponse(BaseModel):
+    challenge: str
+    difficulty: int
+    expires_at: datetime
+
+
+class RegisterResponse(BaseModel):
+    status: Literal["pending"] = "pending"
 
 
 class PasswordChange(RequestBody):

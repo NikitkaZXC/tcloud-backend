@@ -6,8 +6,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.application.exception import (
     ForbiddenError,
+    LoginTakenError,
+    RegistrationClosedError,
+    RegistrationThrottledError,
     UserExistsError,
     UserNotFoundError,
+    UserNotPendingError,
 )
 from src.application.schemas import (
     Actor,
@@ -23,7 +27,12 @@ from src.infrastructure.background import AppRuntime
 from src.infrastructure.database.models import UserDB
 from src.infrastructure.database.repositories import UserRepository
 from src.infrastructure.enums import UserRole
-from src.infrastructure.security import hash_password, verify_password
+from src.infrastructure.security import (
+    PowReusedError,
+    check_challenge,
+    hash_password,
+    verify_password,
+)
 
 
 class UserService:
@@ -82,9 +91,13 @@ class UserService:
     async def me(self, actor: Actor) -> UserServiceRead:
         return UserServiceRead.from_db(await self.get_db(actor.user_id))
 
-    async def get_all(self, actor: Actor) -> list[UserServiceRead]:
+    async def get_all(
+        self, actor: Actor, pending: bool | None = None
+    ) -> list[UserServiceRead]:
         require_admin(actor)
-        return [UserServiceRead.from_db(user) for user in await self._repo.get_all()]
+        return [
+            UserServiceRead.from_db(user) for user in await self._repo.get_all(pending)
+        ]
 
     async def get(self, actor: Actor, user_id: UUID) -> UserServiceRead:
         require_admin(actor)
@@ -108,6 +121,67 @@ class UserService:
             raise UserExistsError(f"login {data.login} is taken") from None
         logger.info("User {} ({}) created by {}", user.id, user.role, actor.user_id)
         return UserServiceRead.from_db(user)
+
+    async def check_challenge(self, challenge: str, solution: str) -> None:
+        nonce, left = check_challenge(challenge, solution)
+        try:
+            fresh = await self._runtime.rate_limits.claim_once(f"pow:{nonce}", left)
+        except Exception:
+            logger.exception("Registration challenge reuse is not checked")
+            return
+        if not fresh:
+            raise PowReusedError("challenge was already used, get a new one")
+
+    async def _taken_answers(self, record: bool) -> None:
+        rule = settings.rate_limit.REGISTER_TAKEN
+        if not settings.rate_limit.ENABLED:
+            return
+        try:
+            count, retry_after = await self._runtime.rate_limits.hit(
+                "register_taken", rule.limit, rule.window, record
+            )
+        except Exception:
+            logger.exception("Registration taken-login cap is not checked")
+            return
+        if not record and count > rule.limit:
+            raise RegistrationThrottledError(
+                "registration is paused, try later", retry_after=max(retry_after, 1)
+            )
+
+    async def _taken(self, login: str) -> LoginTakenError:
+        await self._taken_answers(True)
+        return LoginTakenError(f"login {login} is taken")
+
+    async def register(self, login: str, password: str) -> None:
+        await self._taken_answers(False)
+        if await self._repo.count_pending() >= settings.app.MAX_PENDING_USERS:
+            raise RegistrationClosedError(
+                "too many registrations wait for approval, try later"
+            )
+        password_hash = await hash_password(password)
+        if (
+            login.lower() == settings.root.LOGIN.lower()
+            or await self._repo.get_by_login(login)
+        ):
+            raise await self._taken(login)
+        try:
+            user = await self._repo.create(
+                login, password_hash, UserRole.USER, pending=True
+            )
+            await self._session.commit()
+        except IntegrityError:
+            await self._session.rollback()
+            raise await self._taken(login) from None
+        logger.info("User {} registered and waits for approval", user.id)
+
+    async def approve(self, actor: Actor, user_id: UUID) -> UserServiceRead:
+        user = await self.get_manageable(actor, user_id)
+        if not user.pending:
+            raise UserNotPendingError("user is not waiting for approval")
+        user.pending = False
+        await self._session.commit()
+        logger.info("User {} approved by {}", user.id, actor.user_id)
+        return UserServiceRead.from_db(await self.get_db(user.id))
 
     async def update(
         self, actor: Actor, user_id: UUID, data: UserServiceUpdate

@@ -12,6 +12,9 @@ from .encryption import (
 from .exception import (
     DecryptionError,
     EncryptionUnavailableError,
+    PowExpiredError,
+    PowInvalidError,
+    PowReusedError,
     TokenExpiredError,
     TokenInvalidError,
 )
@@ -29,11 +32,18 @@ from .jwt import (
     generate_access_token,
     generate_refresh_token,
 )
+from .pow import check_challenge, new_challenge, solved
 
 __all__ = [
     "HEADER",
     "DecryptionError",
     "EncryptionUnavailableError",
+    "PowExpiredError",
+    "PowInvalidError",
+    "PowReusedError",
+    "check_challenge",
+    "new_challenge",
+    "solved",
     "check_available",
     "cipher_size",
     "cipher_span",

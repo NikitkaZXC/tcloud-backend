@@ -1,9 +1,11 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Cookie, Depends, Request, Response, status
 
 from src.api.dependencies import (
     RateLimiter,
+    client_ip,
     get_actor,
     get_rate_limiter,
     rate_limit_api,
@@ -11,15 +13,19 @@ from src.api.dependencies import (
 )
 from src.api.schemas import (
     PasswordChange,
+    Register,
+    RegisterChallengeResponse,
+    RegisterResponse,
     SessionsRevokedResponse,
     SignIn,
     UserSessionResponse,
 )
 from src.application.exception import InvalidRefreshTokenError
-from src.application.factory import get_service_user_auth
+from src.application.factory import get_service_user, get_service_user_auth
 from src.application.schemas import Actor, ClientInfo, TokenPair
-from src.application.services import UserAuthService
+from src.application.services import UserAuthService, UserService
 from src.config import settings
+from src.infrastructure.security import new_challenge
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
@@ -95,6 +101,50 @@ async def signin(
         data.login, data.password.get_secret_value(), client_info(request)
     )
     set_auth_cookies(response, pair)
+
+
+@router.get(
+    path="/register/challenge",
+    dependencies=[
+        Depends(
+            rate_limit_by_ip(
+                "register_challenge", settings.rate_limit.REGISTER_CHALLENGE_IP
+            )
+        )
+    ],
+    name="auth:register-challenge",
+    summary="Proof-of-work challenge to solve before registering",
+    status_code=status.HTTP_200_OK,
+)
+async def register_challenge() -> RegisterChallengeResponse:
+    challenge, expires_at = new_challenge(
+        settings.app.REGISTER_POW_BITS, settings.app.REGISTER_POW_TTL
+    )
+    return RegisterChallengeResponse(
+        challenge=challenge,
+        difficulty=settings.app.REGISTER_POW_BITS,
+        expires_at=datetime.fromtimestamp(expires_at, UTC),
+    )
+
+
+@router.post(
+    path="/register",
+    name="auth:register",
+    summary="Register a user account that waits for approval by an admin",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def register(
+    data: Register,
+    request: Request,
+    limiter: RateLimiter = Depends(get_rate_limiter),
+    user_service: UserService = Depends(get_service_user),
+) -> RegisterResponse:
+    await user_service.check_challenge(data.challenge, data.solution)
+    await limiter.hit(
+        "register", f"ip:{client_ip(request)}", settings.rate_limit.REGISTER_IP
+    )
+    await user_service.register(data.login, data.password.get_secret_value())
+    return RegisterResponse()
 
 
 @router.post(

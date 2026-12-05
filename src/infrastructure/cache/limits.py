@@ -42,3 +42,22 @@ class RateLimitStore:
             args=[window * 1000, limit, token_hex(8), int(record)],
         )
         return int(count), int(retry_after)
+
+    async def claim_once(self, key: str, ttl: int) -> bool:
+        return bool(
+            await self._redis.set(f"{self._prefix}:{key}", 1, nx=True, ex=max(ttl, 1))
+        )
+
+    async def locked_for(self, key: str) -> int:
+        left = await self._redis.pttl(f"{self._prefix}:{key}:lock")
+        return -(-left // 1000) if left > 0 else 0
+
+    async def fail(self, key: str, limit: int, lock: int, ttl: int) -> bool:
+        counter = f"{self._prefix}:{key}"
+        failed = await self._redis.incr(counter)
+        await self._redis.expire(counter, ttl)
+        if failed < limit:
+            return False
+        await self._redis.delete(counter)
+        await self._redis.set(f"{counter}:lock", 1, ex=lock)
+        return True

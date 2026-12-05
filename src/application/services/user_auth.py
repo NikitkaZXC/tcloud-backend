@@ -12,6 +12,7 @@ from src.application.exception import (
     NotAuthenticatedError,
     UserBlockedError,
     UserNotFoundError,
+    UserPendingError,
     UserSessionNotFoundError,
 )
 from src.application.schemas import (
@@ -48,12 +49,27 @@ from src.infrastructure.security import (
 )
 
 KEY_TOUCH_INTERVAL = timedelta(minutes=1)
+UNKNOWN_FAILURES_TTL = 86400
+
+
+def check_active(user: UserDB) -> None:
+    if user.blocked:
+        raise UserBlockedError("user is blocked")
+    if user.pending:
+        raise UserPendingError("the account waits for approval by an admin")
+
+
+def locked_error(retry_after: int) -> AccountLockedError:
+    return AccountLockedError(
+        "too many wrong passwords, try later", retry_after=max(retry_after, 1)
+    )
 
 
 class UserAuthService:
     def __init__(self, session: AsyncSession, runtime: AppRuntime) -> None:
         self._session = session
         self._blacklist = runtime.blacklist
+        self._limits = runtime.rate_limits
         self._users = UserRepository(session)
         self._tokens = RefreshTokenRepository(session)
         self._keys = ApiKeyRepository(session)
@@ -95,21 +111,40 @@ class UserAuthService:
             await self._keys.delete(key)
         return len(keys)
 
+    async def _unknown_signin(self, login: str, password: str) -> None:
+        digest = hashlib.sha256(login.lower().encode()).hexdigest()
+        key = f"signin_fail:{digest}"
+        try:
+            left = await self._limits.locked_for(key)
+        except Exception:
+            logger.exception("Sign in lock of an unknown login is not read")
+            left = 0
+        await verify_password(password, DUMMY_HASH)
+        logger.warning("Sign in failed: unknown login sha256:{}", digest[:12])
+        if left:
+            raise locked_error(left)
+        try:
+            locked = await self._limits.fail(
+                key,
+                settings.jwt.MAX_FAILED_LOGINS,
+                settings.jwt.LOCK_MINUTES * 60,
+                UNKNOWN_FAILURES_TTL,
+            )
+        except Exception:
+            logger.exception("Sign in failure of an unknown login is not counted")
+            locked = False
+        if locked:
+            raise locked_error(settings.jwt.LOCK_MINUTES * 60)
+        raise InvalidCredentialsError("wrong login or password")
+
     async def signin(self, login: str, password: str, client: ClientInfo) -> TokenPair:
         user = await self._users.get_by_login(login)
         if not user:
-            await verify_password(password, DUMMY_HASH)
-            logger.warning(
-                "Sign in failed: unknown login sha256:{}",
-                hashlib.sha256(login.encode()).hexdigest()[:12],
-            )
-            raise InvalidCredentialsError("wrong login or password")
+            await self._unknown_signin(login, password)
         now = datetime.now(UTC)
         if user.locked_until and user.locked_until > now:
-            raise AccountLockedError(
-                "too many wrong passwords, try later",
-                retry_after=max(int((user.locked_until - now).total_seconds()), 1),
-            )
+            await verify_password(password, DUMMY_HASH)
+            raise locked_error(int((user.locked_until - now).total_seconds()))
         if not await verify_password(password, user.password_hash):
             user.failed_logins += 1
             locked = user.failed_logins >= settings.jwt.MAX_FAILED_LOGINS
@@ -119,14 +154,14 @@ class UserAuthService:
             await self._session.commit()
             logger.warning("Sign in failed: wrong password for user {}", user.id)
             if locked:
-                raise AccountLockedError(
-                    "too many wrong passwords, try later",
-                    retry_after=settings.jwt.LOCK_MINUTES * 60,
-                )
+                raise locked_error(settings.jwt.LOCK_MINUTES * 60)
             raise InvalidCredentialsError("wrong login or password")
         if user.blocked:
             logger.warning("Sign in rejected: user {} is blocked", user.id)
             raise InvalidCredentialsError("wrong login or password")
+        if user.pending:
+            logger.info("Sign in rejected: user {} waits for approval", user.id)
+            check_active(user)
         user.failed_logins = 0
         user.locked_until = None
         user.last_login_at = now
@@ -150,10 +185,10 @@ class UserAuthService:
             )
             raise InvalidRefreshTokenError("refresh token is invalid or expired")
         user = await self._users.get_by_id(token.user_id)
-        if user.blocked:
+        if user.blocked or user.pending:
             await self.revoke_all(user.id)
             await self._session.commit()
-            raise UserBlockedError("user is blocked")
+            check_active(user)
         await self._revoke(token)
         pair = await self._issue(user, client, token.signed_in_at)
         await self._session.commit()
@@ -261,8 +296,7 @@ class UserAuthService:
         if not found:
             raise TokenInvalidError("user no longer exists")
         user, grants = found
-        if user.blocked:
-            raise UserBlockedError("user is blocked")
+        check_active(user)
         return await self.actor(user, payload.jti, grants)
 
     async def authenticate_key(self, raw_key: str) -> Actor:
@@ -270,8 +304,7 @@ class UserAuthService:
         if not key:
             raise NotAuthenticatedError("invalid API key")
         user, grants = await self._users.get_with_grants(key.user_id)
-        if user.blocked:
-            raise UserBlockedError("user is blocked")
+        check_active(user)
         now = datetime.now(UTC)
         if not key.last_used_at or now - key.last_used_at > KEY_TOUCH_INTERVAL:
             await self._keys.touch(key.id)

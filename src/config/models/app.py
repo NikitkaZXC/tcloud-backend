@@ -21,6 +21,10 @@ class AppSettings(BaseSettings):
     HOST: str = "0.0.0.0"
     PORT: int = 8000
     MAX_BODY_SIZE: int = 1024 * 1024
+    MAX_PENDING_USERS: int = 100
+    USER_MAX_STORAGES: int = 3
+    REGISTER_POW_BITS: int = Field(default=17, ge=0, le=32)
+    REGISTER_POW_TTL: int = 300
     DOCS_URL: str = "/docs"
     OPENAPI_URL: str = "/openapi.json"
     REDOC_URL: str = "/redoc"

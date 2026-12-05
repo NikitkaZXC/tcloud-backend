@@ -61,6 +61,7 @@ sequenceDiagram
 | Группа | Ручки | Что делают |
 |---|---|---|
 | Вход | `POST /auth/signin`, `/auth/refresh`, `/auth/logout`, `GET\|DELETE /auth/sessions` | JWT в HttpOnly-куках, свои сеансы |
+| Регистрация | `GET /auth/register/challenge`, `POST /auth/register`, `POST /users/{id}/approve` | proof-of-work, аккаунт ждёт одобрения админа |
 | Telegram (root) | `POST /telegram/{api\|upload\|download}/qr\|code\|sign-in\|password` | вход в сессии Telegram |
 | Пользователи | `GET\|POST /users`, `PUT /users/{id}/grants`, `POST /users/{id}/api-keys`, `GET /users/{id}/sessions` | пользователи, гранты, API-ключи, сеансы (root) |
 | Хранилища | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET /storages/activity` | каналы Telegram, индикаторы чтения и записи |

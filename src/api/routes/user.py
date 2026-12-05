@@ -58,10 +58,11 @@ async def me(
     status_code=status.HTTP_200_OK,
 )
 async def get_users(
+    pending: bool | None = None,
     actor: Actor = Depends(get_actor),
     user_service: UserService = Depends(get_service_user),
 ) -> list[UserResponse]:
-    return await user_service.get_all(actor)
+    return await user_service.get_all(actor, pending)
 
 
 @router.post(
@@ -120,6 +121,20 @@ async def update_user(
             password=data.password.get_secret_value() if data.password else None,
         ),
     )
+
+
+@router.post(
+    path="/{user_id}/approve",
+    name="users:approve",
+    summary="Approve a self-registered user so they can sign in",
+    status_code=status.HTTP_200_OK,
+)
+async def approve_user(
+    user_id: UUID,
+    actor: Actor = Depends(get_actor),
+    user_service: UserService = Depends(get_service_user),
+) -> UserResponse:
+    return await user_service.approve(actor, user_id)
 
 
 @router.delete(

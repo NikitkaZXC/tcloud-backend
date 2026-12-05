@@ -71,3 +71,33 @@ class UserSessionNotFoundError(TCloudError):
     """Raised when a sign-in session of the user does not exist."""
 
     code = "user_session_not_found"
+
+
+class UserPendingError(TCloudError):
+    """Raised when a self-registered user is not approved yet."""
+
+    code = "user_pending"
+
+
+class UserNotPendingError(TCloudError):
+    """Raised when approving a user who is not waiting for approval."""
+
+    code = "user_not_pending"
+
+
+class LoginTakenError(TCloudError):
+    """Raised when a registration login is already taken, ignoring case."""
+
+    code = "login_taken"
+
+
+class RegistrationClosedError(TCloudError):
+    """Raised when too many registered users are waiting for approval."""
+
+    code = "registration_closed"
+
+
+class RegistrationThrottledError(TCloudError):
+    """Raised when too many registrations hit taken logins system-wide."""
+
+    code = "registration_throttled"

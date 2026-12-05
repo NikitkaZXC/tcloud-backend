@@ -17,3 +17,9 @@ class StoragePhotoNotFoundError(TCloudError):
     """Raised when a storage channel has no photo."""
 
     code = "photo_not_found"
+
+
+class StorageLimitError(TCloudError):
+    """Raised when a user already owns the maximum number of storages."""
+
+    code = "storage_limit"

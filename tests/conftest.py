@@ -46,6 +46,7 @@ TEST_ENV = {
     "UPLOAD_MAX_FILES_ON_DISK": "1000",
     "UPLOAD_RETRY_DELAY": "0.01",
     "UPLOAD_HEARTBEAT_INTERVAL": "0.2",
+    "APP_REGISTER_POW_BITS": "4",
     "LOG_LEVEL": "WARNING",
 }
 os.environ.update(TEST_ENV)

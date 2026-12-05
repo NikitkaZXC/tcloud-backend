@@ -64,6 +64,7 @@ class UserServiceRead(BaseModel):
     login: str
     role: UserRole
     blocked: bool
+    pending: bool
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
