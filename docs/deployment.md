@@ -2,7 +2,7 @@
 
 `docker-compose.prod.yml`: `app` (API), `worker-download`, `worker-prepare`, `worker-telegram`, `flower`, `postgres:18`,
 `rabbitmq:4`, `redis:8`, `clamav`.
-One image for the API and the workers: `python:3.14-slim` + ffmpeg + uv, runtime dependencies only, user `appuser`.
+One image for the API and the workers: `python:3.14-slim` + ffmpeg + uv, runtime dependencies only, user `appuser`. No compiler in the image: every dependency must install from a prebuilt wheel (the only sdist is pure-Python `pyaes`); `tests/unit/test_image_wheels.py` checks `uv.lock` has a cp wheel for the image's Python on x86_64 and aarch64 and that the base image Python equals the CI one, so bumping the base image before wheels exist fails the tests instead of the release build.
 `scripts/docker-entrypoint.sh` applies migrations (workers have `RUN_MIGRATIONS=0`) and runs the service command.
 
 ```bash
