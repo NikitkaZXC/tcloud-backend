@@ -34,6 +34,7 @@ from src.infrastructure.database.repositories import (
     ApiKeyRepository,
     GrantRepository,
     RefreshTokenRepository,
+    StorageRepository,
     UserRepository,
 )
 from src.infrastructure.enums import UserRole
@@ -74,6 +75,7 @@ class UserAuthService:
         self._tokens = RefreshTokenRepository(session)
         self._keys = ApiKeyRepository(session)
         self._grants = GrantRepository(session)
+        self._storages = StorageRepository(session)
 
     async def _issue(
         self, user: UserDB, client: ClientInfo, signed_in_at: datetime | None = None
@@ -272,10 +274,13 @@ class UserAuthService:
         jti: UUID | None = None,
         grants: list[FolderGrantDB] | None = None,
     ) -> Actor:
+        owned = []
         if user.role in (UserRole.ROOT, UserRole.ADMIN):
             grants = []
-        elif grants is None:
-            grants = await self._grants.get_by_user(user.id)
+        else:
+            owned = await self._storages.owned_ids(user.id)
+            if grants is None:
+                grants = await self._grants.get_by_user(user.id)
         stored, dropped = SettingsServiceRead.from_stored(user.settings)
         for key in dropped:
             logger.warning("User {}: stored setting {} ignored", user.id, key)
@@ -285,6 +290,7 @@ class UserAuthService:
             role=user.role,
             jti=jti,
             grants=[GrantServiceRead.from_db(grant) for grant in grants],
+            owned=owned,
             settings=stored,
         )
 

@@ -9,7 +9,7 @@ A user signs in with a login and a password, there is no email.
 |---|---|---|
 | `root` | a single one, set by `ROOT_LOGIN` / `ROOT_PASSWORD` in `.env` | everything: Telegram sign-in (`/api/telegram`), creating and deleting admins, everything an admin can do |
 | `admin` | created by root | storages (create, delete, title, photo), all folders, files and tasks, users with the `user` role: create, block, reset password, grants, API keys; their own API keys |
-| `user` | created by root and admin, or self-registered and approved | only the folders of their grants and only their own upload tasks |
+| `user` | created by root and admin, or self-registered and approved | the storages they created (up to `APP_USER_MAX_STORAGES`, full rights, grants to other users; flows/storages.md "Owners"), the folders of their grants and only their own upload tasks |
 
 An admin cannot create, change or delete another admin and cannot touch root. Root is not changed or deleted through the API:
 on every API start the root row in `users` is created or updated from `.env`. If `ROOT_PASSWORD`
@@ -239,7 +239,7 @@ PUT /api/users/{id}/grants
 
 What a `user` sees:
 
-- `GET /api/storages` shows only the storages where they have grants. Only an admin can create, change and delete storages.
+- `GET /api/storages` shows only their own storages and the storages where they have grants. They create storages and change or delete only their own (flows/storages.md, "Owners").
   In `GET /api/storages/{id}` the fields `files`, `total_size`, `preview_count` and `preview_bytes` count only the files they can read
   (each file once, even if grants overlap).
 - A folder listing shows the subfolders available to them or leading to their grants. So from the storage root they can reach

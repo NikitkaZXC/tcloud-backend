@@ -8,8 +8,10 @@ from src.application.services.access import (
     allowed,
     can_see_storage,
     leads_to_grant,
+    read_scopes,
     require,
     require_admin,
+    require_owner,
     require_root,
 )
 from src.infrastructure.enums import Permission, UserRole
@@ -93,3 +95,27 @@ def test_admin_and_root():
         require_root(admin)
     with pytest.raises(ForbiddenError):
         require_admin(user())
+
+
+def test_owner_has_full_rights_only_on_owned_storages():
+    actor = user(grant("docs"))
+    actor.owned = [OTHER]
+    for permission in Permission:
+        assert allowed(actor, OTHER, "a/b", permission, subtree=True)
+    assert not allowed(actor, SID, "docs", Permission.UPLOAD)
+    assert can_see_storage(actor, OTHER) and can_see_storage(actor, SID)
+    assert not can_see_storage(actor, uuid.uuid4())
+    require_owner(actor, OTHER)
+    with pytest.raises(ForbiddenError):
+        require_owner(actor, SID)
+    with pytest.raises(ForbiddenError):
+        require_admin(actor)
+    assert read_scopes(actor) == [(OTHER, "", True), (SID, "docs", True)]
+    assert read_scopes(actor, SID) == [(SID, "docs", True)]
+    assert read_scopes(actor, OTHER) == [(OTHER, "", True)]
+
+
+def test_admins_own_nothing_special():
+    admin = Actor(user_id=uuid.uuid4(), login="a", role=UserRole.ADMIN)
+    require_owner(admin, SID)
+    assert read_scopes(admin) is None

@@ -221,6 +221,10 @@ async def test_no_self_signup(anonymous):
         "/users", json={"login": "intruder", "password": "intruder-password"}
     )
     assert response.status_code == 401
+    response = await anonymous.post(
+        "/auth/register", json={"login": "intruder", "password": "intruder-password"}
+    )
+    assert response.status_code == 422
 
 
 async def test_roles_hierarchy(client, make_user):
@@ -230,10 +234,16 @@ async def test_roles_hierarchy(client, make_user):
         "/users", json={"login": "x-user", "password": "x-password"}
     )
     assert response.status_code == 403 and code(response) == "forbidden"
+    assert (await user.get("/users")).status_code == 403
+    assert (
+        await user.patch(f"/users/{user.user_id}", json={"role": "admin"})
+    ).status_code == 403
+    assert (await user.post(f"/users/{user.user_id}/approve")).status_code == 403
     response = await admin.post(
         "/users", json={"login": "x-user", "password": "x-password"}
     )
     assert response.status_code == 201
+    assert (await admin.post(f"/users/{user.user_id}/approve")).status_code == 409
     response = await admin.post(
         "/users", json={"login": "x-admin", "password": "x-password", "role": "admin"}
     )
@@ -335,8 +345,9 @@ async def test_grants_limit_files_and_folders(client, storage, make_user):
     assert response.status_code == 403
     response = await reader.post("/folders", json={"path": path(storage, "shared/x")})
     assert response.status_code == 403
-    assert (await reader.post("/storages", json={"name": "mine"})).status_code == 403
     assert (await reader.delete(f"/storages/{storage['id']}")).status_code == 403
+    own = await reader.post("/storages", json={"name": "mine"})
+    assert own.status_code == 201 and own.json()["owner_id"] == reader.user_id
 
 
 async def test_folder_only_grant_with_upload_and_delete(client, storage, make_user):

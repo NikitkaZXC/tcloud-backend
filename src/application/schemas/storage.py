@@ -20,6 +20,7 @@ class StorageServiceRead(BaseModel):
     has_photo: bool
     available: bool
     telegram: TelegramStorageServiceRead
+    owner_id: UUID | None
     created_at: datetime
     updated_at: datetime
     files: int | None = None
@@ -45,6 +46,7 @@ class StorageServiceRead(BaseModel):
             has_photo=bool(info and info.has_photo),
             available=info is not None,
             telegram=TelegramStorageServiceRead(chat_id=storage.tg_chat_id),
+            owner_id=storage.owner_id,
             created_at=storage.created_at,
             updated_at=storage.updated_at,
             files=files,

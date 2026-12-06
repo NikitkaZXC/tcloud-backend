@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.infrastructure.database.models import FolderGrantDB
+from src.infrastructure.database.models import FolderGrantDB, UserDB
 
 
 class GrantRepository:
@@ -17,6 +17,15 @@ class GrantRepository:
             .order_by(FolderGrantDB.storage_id, FolderGrantDB.path)
         )
         return list(result.all())
+
+    async def get_by_storage(self, storage_id: UUID) -> list[tuple[FolderGrantDB, str]]:
+        result = await self._session.execute(
+            select(FolderGrantDB, UserDB.login)
+            .join(UserDB, UserDB.id == FolderGrantDB.user_id)
+            .where(FolderGrantDB.storage_id == storage_id)
+            .order_by(FolderGrantDB.path, UserDB.login)
+        )
+        return [(grant, login) for grant, login in result.all()]
 
     async def get_by_id(self, grant_id: UUID) -> FolderGrantDB | None:
         return await self._session.get(FolderGrantDB, grant_id, populate_existing=True)

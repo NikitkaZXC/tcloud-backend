@@ -64,7 +64,7 @@ All endpoints are under `/api`. Auth is the `access` cookie or `X-API-Key`. The 
 | Registration | `GET /auth/register/challenge`, `POST /auth/register`, `POST /users/{id}/approve` | proof-of-work, account waits for admin approval |
 | Telegram (root) | `POST /telegram/{api\|upload\|download}/qr\|code\|sign-in\|password` | sign in to Telegram sessions |
 | Users | `GET\|POST /users`, `PUT /users/{id}/grants`, `POST /users/{id}/api-keys`, `GET /users/{id}/sessions` | users, grants, API keys, sessions (root) |
-| Storages | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET /storages/activity` | Telegram channels, read and write indicators |
+| Storages | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET\|PUT /storages/{id}/grants`, `GET /storages/activity` | Telegram channels (owned by their creator), owner grants, read and write indicators |
 | Folders | `GET\|POST\|DELETE /folders?path=`, `POST /folders/archive[/selection]` | listing, create, delete, archive |
 | Files | `GET /files/{id}`, `/files/{id}/download`, `/files/{id}/thumb`, `/files/search`, `DELETE /files/{id}` | metadata, download with `Range`, previews, search |
 | Uploads | `POST /uploads`, `/uploads/sessions`, `/uploads/from-url`, `/uploads/batch` | whole, chunked, from a URL, in batches |

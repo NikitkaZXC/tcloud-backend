@@ -8,6 +8,7 @@ from src.application.schemas import (
     ApiKeyServiceRead,
     GrantServiceRead,
     SettingsServiceRead,
+    StorageGrantServiceRead,
     UserServiceRead,
     UserSessionServiceRead,
 )
@@ -68,6 +69,10 @@ class GrantCreate(RequestBody):
     can_delete: bool = False
 
 
+class StorageGrantCreate(GrantCreate):
+    login: UserLogin
+
+
 class ApiKeyCreate(RequestBody):
     name: ApiKeyName
 
@@ -90,6 +95,10 @@ class SessionsRevokedResponse(BaseModel):
 
 
 class GrantResponse(GrantServiceRead):
+    pass
+
+
+class StorageGrantResponse(StorageGrantServiceRead):
     pass
 
 

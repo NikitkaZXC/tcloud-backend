@@ -1,33 +1,37 @@
 # Storages
 
-A storage is a private Telegram channel (broadcast, no username and no invite links). The DB holds only our UUID and `tg_chat_id`.
+A storage is a private Telegram channel (broadcast, no username and no invite links). The DB holds only our UUID, `tg_chat_id` and `owner_id` ("Owners").
 
 | Action | Endpoint | What happens |
 |---|---|---|
-| Create | `POST /api/storages` `{name, description?}` | `CreateChannelRequest`, a DB row, a response with the UUID. The account is already in 500 (1000 with Premium) channels and groups → `409 channels_limit`; at most `RATE_LIMIT_STORAGE_CREATE_USER` (5 per hour) per user → `429 rate_limited` |
+| Create | `POST /api/storages` `{name, description?}` | any signed-in user; `CreateChannelRequest`, a DB row with `owner_id` = the creator, a response with the UUID. A non-admin who already owns `APP_USER_MAX_STORAGES` (3) storages → `409 storage_limit` (counted under a row lock on the user, so parallel requests cannot pass it). The account is already in 500 (1000 with Premium) channels and groups → `409 channels_limit`; at most `RATE_LIMIT_STORAGE_CREATE_USER` (5 per hour) per user → `429 rate_limited` |
 | List | `GET /api/storages` | ids from the DB + title/description/photo from Telegram (`GetFullChannel` per channel, cached in Redis for 10 min, see below); an unavailable channel → `available: false`; `files` and `total_size` (plaintext size), `preview_count` and `preview_bytes` (files with our preview in `files.thumbnail` and the sum of `octet_length(thumbnail)`) in one `GROUP BY storage_id` query over all storages, only files the user can read (as for a single storage) |
 | One | `GET /api/storages/{id}` | the same for one storage |
-| Update | `PATCH /api/storages/{id}` `{name?, description?}` | `EditTitle` / `EditChatAbout`; unchanged values do not make Telegram fail |
-| Delete | `DELETE /api/storages/{id}?keep_channel=false` | `204`. File and folder rows are deleted from the DB (cascade), the channel by `DeleteChannelRequest` together with all its messages, irreversibly. `keep_channel=true`: the channel with its files stays in Telegram, only the DB is detached. Uploads to the storage are running → `409 storage_busy` (wait or cancel them). The channel was already deleted by hand: the delete still goes through |
-| Photo | `PUT` / `GET` / `DELETE /api/storages/{id}/photo` | PUT: an image body ≤ 10 MB, type check and ClamAV, non-JPEG/PNG → JPEG; GET: bytes from Telegram, cached in Redis `channel_photo:{chat_id}` for `REDIS_CACHE_TTL` (180 s, base64; "no photo" is cached too), `ETag` is a hash of the bytes, `Cache-Control: private, no-cache`, `If-None-Match` → `304`; `PUT`/`DELETE`/`PATCH` and storage deletion delete the key |
+| Update | `PATCH /api/storages/{id}` `{name?, description?}` (owner, admin) | `EditTitle` / `EditChatAbout`; unchanged values do not make Telegram fail |
+| Delete | `DELETE /api/storages/{id}?keep_channel=false` (owner, admin) | `204`. File and folder rows are deleted from the DB (cascade), the channel by `DeleteChannelRequest` together with all its messages, irreversibly. `keep_channel=true`: the channel with its files stays in Telegram, only the DB is detached. Uploads to the storage are running → `409 storage_busy` (wait or cancel them). The channel was already deleted by hand: the delete still goes through |
+| Photo | `PUT` / `GET` / `DELETE /api/storages/{id}/photo` (changes: owner, admin; `GET`: anyone who sees the storage) | PUT: an image body ≤ 10 MB, type check and ClamAV, non-JPEG/PNG → JPEG; GET: bytes from Telegram, cached in Redis `channel_photo:{chat_id}` for `REDIS_CACHE_TTL` (180 s, base64; "no photo" is cached too), `ETag` is a hash of the bytes, `Cache-Control: private, no-cache`, `If-None-Match` → `304`; `PUT`/`DELETE`/`PATCH` and storage deletion delete the key |
 
 ```mermaid
 sequenceDiagram
-    participant C as admin
+    participant C as user (any role)
     participant S as StorageService
     participant TG as Telegram (api session)
     participant DB as PostgreSQL
     participant R as Redis
     C->>S: POST /api/storages {name, description}
+    opt not admin
+        S->>DB: SELECT users FOR UPDATE, count storages WHERE owner_id
+        S-->>C: 409 storage_limit (owns APP_USER_MAX_STORAGES)
+    end
     S->>TG: channels.createChannel (broadcast)
     alt CHANNELS_TOO_MUCH
         S-->>C: 409 channels_limit
     end
     S->>R: DEL account:premium, account:channels (account cache reset)
-    S->>DB: INSERT storages (tg_chat_id), commit
+    S->>DB: INSERT storages (tg_chat_id, owner_id), commit
     S->>TG: sync_folder TCloud (errors only logged)
     S-->>C: 201, storage with title and photo from GetFullChannel
-    C->>S: DELETE /api/storages/{id}?keep_channel=
+    C->>S: DELETE /api/storages/{id}?keep_channel= (owner or admin, else 403)
     S->>R: SCAN path:tcloud/{id}/* (found → 409 storage_busy)
     opt keep_channel=false
         S->>TG: channels.deleteChannel
@@ -39,6 +43,31 @@ sequenceDiagram
 ```
 
 Code: `src/application/services/storage.py`, Telegram calls: `src/infrastructure/integrations/telegram/client.py`.
+
+## Owners
+
+Every storage created through the API has `owner_id` = its creator (admins too). Storages from before migration `0016`,
+connected from `TELEGRAM_CHATS` or whose owner was deleted (`ON DELETE SET NULL`) have no owner: only admin and root reach
+them. Admin and root keep full access to every storage.
+
+- The owner has full rights on their storages: `Actor.owned` (ids from one `ix_storages_owner_id` query per request, next to
+  the grants) makes `access.allowed`, `read_scopes` and `can_see_storage` treat an owned storage like a recursive grant on its root
+  with every right, so listings, files, uploads, search, stats, activity, archives and tasks follow without their own checks.
+- Changing, deleting and the photo of a storage need `require_owner` (owner or admin). Non-owners first go through
+  `check_visible`: an unknown and a foreign storage both answer `403 forbidden`; a grantee who sees the storage gets
+  `403` for owner actions.
+- Owners share their storages with folder grants (flows/users.md, "Folder grants"), only inside storages they own:
+
+| Request | What |
+|---|---|
+| `GET /api/storages/{id}/grants` | all grants in the storage: grant fields + `user_id`, `login` |
+| `PUT /api/storages/{id}/grants` `{"login", "path", "recursive", "can_read", "can_upload", "can_delete"}` | create or replace the grant of that user on that folder → `200` grant with `user_id`, `login`; `path` must be inside this storage (`422 storage_mismatch`); the target is found by login ignoring case and must be an active `user` (unknown, pending, blocked, admin and root logins all → `404 user_not_found`); oneself → `403 forbidden` |
+| `DELETE /api/storages/{id}/grants/{grant_id}` | revoke a grant of this storage → `204` (`404 grant_not_found` for a grant of another storage) |
+
+Not owner and not admin → `403 forbidden` (also for unknown storages); admin on an unknown storage → `404 storage_not_found`.
+Admins can use these routes too, with the same target rules; the user-scoped `/api/users/{id}/grants` stay admin-only.
+A grant gives only read/upload/delete inside that storage, never roles or user management. Deleting the storage or the user
+deletes the grants (cascade).
 
 ## TCloud folder
 

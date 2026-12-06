@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.application.exception import (
     ForbiddenError,
     StorageBusyError,
+    StorageLimitError,
     StorageNotFoundError,
     StoragePhotoNotFoundError,
 )
@@ -25,7 +26,7 @@ from src.application.schemas import (
 from src.application.services.access import (
     can_see_storage,
     read_scopes,
-    require_admin,
+    require_owner,
 )
 from src.application.services.temp import temp_path, write_body
 from src.config import settings
@@ -87,19 +88,29 @@ class StorageService:
     async def create(
         self, actor: Actor, data: StorageServiceCreate
     ) -> StorageServiceRead:
-        require_admin(actor)
+        if not actor.is_admin:
+            await UserRepository(self._session).get_for_update(actor.user_id)
+            limit = settings.app.USER_MAX_STORAGES
+            if len(await self._repo.owned_ids(actor.user_id)) >= limit:
+                raise StorageLimitError(
+                    f"you already own {limit} storages, delete one first",
+                    limit=limit,
+                )
         chat_id = await self._runtime.telegram.create_channel(
             data.name, data.description or ""
         )
         await self._runtime.store.forget_account()
-        storage = await self._repo.create(chat_id)
+        storage = await self._repo.create(chat_id, actor.user_id)
         await self._session.commit()
-        logger.info("Storage {} created as channel {}", storage.id, chat_id)
+        logger.info(
+            "Storage {} created as channel {} by {}", storage.id, chat_id, actor.user_id
+        )
+        actor = actor.model_copy(update={"owned": [*actor.owned, storage.id]})
         await self.sync_folder()
         return await self.get(actor, storage.id)
 
     async def delete(self, actor: Actor, storage_id: UUID, keep_channel: bool) -> None:
-        require_admin(actor)
+        self.check_owner(actor, storage_id)
         storage = await self.get_db(storage_id)
         if await self._runtime.store.storage_busy(storage_id):
             raise StorageBusyError(
@@ -152,6 +163,10 @@ class StorageService:
         if not can_see_storage(actor, storage_id):
             raise ForbiddenError("no access to this storage")
 
+    def check_owner(self, actor: Actor, storage_id: UUID) -> None:
+        self.check_visible(actor, storage_id)
+        require_owner(actor, storage_id)
+
     async def get(self, actor: Actor, storage_id: UUID) -> StorageServiceRead:
         self.check_visible(actor, storage_id)
         storage = await self.get_db(storage_id)
@@ -164,7 +179,7 @@ class StorageService:
     async def update(
         self, actor: Actor, storage_id: UUID, data: StorageServiceUpdate
     ) -> StorageServiceRead:
-        require_admin(actor)
+        self.check_owner(actor, storage_id)
         storage = await self.get_db(storage_id)
         if data.name is not None:
             await self._runtime.telegram.edit_title(storage.tg_chat_id, data.name)
@@ -180,7 +195,7 @@ class StorageService:
     async def set_photo(
         self, actor: Actor, storage_id: UUID, body: AsyncIterator[bytes]
     ) -> StorageServiceRead:
-        require_admin(actor)
+        self.check_owner(actor, storage_id)
         storage = await self.get_db(storage_id)
         path = temp_path()
         try:
@@ -205,7 +220,7 @@ class StorageService:
         return await self.get(actor, storage_id)
 
     async def delete_photo(self, actor: Actor, storage_id: UUID) -> StorageServiceRead:
-        require_admin(actor)
+        self.check_owner(actor, storage_id)
         storage = await self.get_db(storage_id)
         await self._runtime.telegram.delete_photo(storage.tg_chat_id)
         await self._runtime.store.forget_channel(storage.tg_chat_id)

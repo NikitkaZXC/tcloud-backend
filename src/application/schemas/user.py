@@ -38,6 +38,19 @@ class GrantServiceRead(BaseModel):
         )
 
 
+class StorageGrantServiceRead(GrantServiceRead):
+    user_id: UUID
+    login: str
+
+    @classmethod
+    def from_row(cls, grant: FolderGrantDB, login: str) -> "StorageGrantServiceRead":
+        return cls(
+            **GrantServiceRead.from_db(grant).model_dump(),
+            user_id=grant.user_id,
+            login=login,
+        )
+
+
 class GrantServiceCreate(BaseModel):
     path: str
     recursive: bool = True
@@ -52,6 +65,7 @@ class Actor(BaseModel):
     role: UserRole
     jti: UUID | None = None
     grants: list[GrantServiceRead] = []
+    owned: list[UUID] = []
     settings: SettingsServiceRead = Field(default_factory=SettingsServiceRead)
 
     @property

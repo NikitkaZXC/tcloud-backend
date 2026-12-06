@@ -24,7 +24,7 @@ def allowed(
     permission: Permission,
     subtree: bool = False,
 ) -> bool:
-    if actor.is_admin:
+    if actor.is_admin or storage_id in actor.owned:
         return True
     return any(
         covers(grant, storage_id, folder, subtree)
@@ -39,6 +39,8 @@ def read_scopes(
     if actor.is_admin:
         return None
     return [
+        (owned, "", True) for owned in actor.owned if storage_id in (None, owned)
+    ] + [
         (grant.storage_id, grant.folder, grant.recursive)
         for grant in actor.grants
         if grant.can_read and storage_id in (None, grant.storage_id)
@@ -67,9 +69,18 @@ def require(
 
 
 def can_see_storage(actor: Actor, storage_id: UUID) -> bool:
-    return actor.is_admin or any(
-        grant.storage_id == storage_id for grant in actor.grants
+    return (
+        actor.is_admin
+        or storage_id in actor.owned
+        or any(grant.storage_id == storage_id for grant in actor.grants)
     )
+
+
+def require_owner(actor: Actor, storage_id: UUID) -> None:
+    if not (actor.is_admin or storage_id in actor.owned):
+        raise ForbiddenError(
+            "only the owner of the storage, admin and root can do this"
+        )
 
 
 def require_admin(actor: Actor) -> None:

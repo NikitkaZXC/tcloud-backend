@@ -6,12 +6,19 @@ from src.api.dependencies import get_actor, rate_limit_by_user
 from src.api.schemas import (
     StorageActivityResponse,
     StorageCreate,
+    StorageGrantCreate,
+    StorageGrantResponse,
     StorageResponse,
     StorageUpdate,
 )
-from src.application.factory import get_service_storage
-from src.application.schemas import Actor, StorageServiceCreate, StorageServiceUpdate
-from src.application.services import StorageService
+from src.application.factory import get_service_grant, get_service_storage
+from src.application.schemas import (
+    Actor,
+    GrantServiceCreate,
+    StorageServiceCreate,
+    StorageServiceUpdate,
+)
+from src.application.services import GrantService, StorageService
 from src.config import settings
 
 router = APIRouter(prefix="/storages", tags=["Storages"])
@@ -159,3 +166,52 @@ async def get_photo(
     if data is None:
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
     return Response(data, media_type="image/jpeg", headers=headers)
+
+
+@router.get(
+    path="/{storage_id}/grants",
+    name="storages:grants",
+    summary="Folder grants in a storage (owner, admin)",
+    status_code=status.HTTP_200_OK,
+)
+async def get_storage_grants(
+    storage_id: UUID,
+    actor: Actor = Depends(get_actor),
+    grant_service: GrantService = Depends(get_service_grant),
+) -> list[StorageGrantResponse]:
+    return await grant_service.storage_grants(actor, storage_id)
+
+
+@router.put(
+    path="/{storage_id}/grants",
+    name="storages:grant",
+    summary="Grant a user (by login) access to a folder of the storage (owner, admin)",
+    status_code=status.HTTP_200_OK,
+)
+async def put_storage_grant(
+    storage_id: UUID,
+    data: StorageGrantCreate,
+    actor: Actor = Depends(get_actor),
+    grant_service: GrantService = Depends(get_service_grant),
+) -> StorageGrantResponse:
+    return await grant_service.put_storage_grant(
+        actor,
+        storage_id,
+        data.login,
+        GrantServiceCreate.model_validate(data.model_dump(exclude={"login"})),
+    )
+
+
+@router.delete(
+    path="/{storage_id}/grants/{grant_id}",
+    name="storages:revoke-grant",
+    summary="Take a folder grant of the storage away (owner, admin)",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_storage_grant(
+    storage_id: UUID,
+    grant_id: UUID,
+    actor: Actor = Depends(get_actor),
+    grant_service: GrantService = Depends(get_service_grant),
+) -> None:
+    await grant_service.delete_storage_grant(actor, storage_id, grant_id)
