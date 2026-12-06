@@ -15,6 +15,7 @@ from src.application.exception import (
     LengthRequiredError,
     OffsetMismatchError,
     PathConflictError,
+    ScanBypassForbiddenError,
     SendQuotaExceededError,
     SessionNotAuthorizedError,
     SizeMismatchError,
@@ -173,6 +174,12 @@ class UploadService:
     async def _new_task(
         self, actor: Actor, data: UploadServiceCreate, batch_id: UUID | None
     ) -> tuple[dict, bool]:
+        if not actor.is_admin:
+            if data.skip_scan or data.allow_unscannable:
+                raise ScanBypassForbiddenError(
+                    "only admin and root can skip or relax the antivirus scan"
+                )
+            data = data.model_copy(update={"allow_unscannable": False})
         data = data.with_defaults(actor.settings.uploads)
         storage_id, folder, name = split_file(data.path, new=True)
         self._check_access(actor, data.path, data.on_conflict)

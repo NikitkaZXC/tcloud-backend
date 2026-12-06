@@ -109,7 +109,9 @@ there is no list of forbidden types. The protection against them is that non-med
    is rejected (fail-closed), after `UPLOAD_RETRIES` retries, since ClamAV may simply be restarting.
 5. `allow_unscannable=true` on an upload accepts `unscannable` with a warning in the task. It does not let viruses through:
    a matched signature wins over heuristics (`HeuristicScanPrecedence no`).
-   `skip_scan=true` (any user, own upload) or root's `uploads.antivirus=false` (everyone) skip ClamAV entirely (owner's decision);
+   `allow_unscannable` and `skip_scan` are admin/root only (`403 scan_bypass_forbidden` for `user`, whose `uploads.allow_unscannable`
+   setting is ignored), since self-registered users can now upload into their own storages.
+   `skip_scan=true` (admin/root, own upload) or root's `uploads.antivirus=false` (everyone) skip ClamAV entirely (owner's decision);
    the task carries the warning `scan_skipped`, the type check and decoders remain.
 6. Temp files: random names, mode `0600`, deleted on every outcome; the user's file name never reaches the file system,
    only its extension (Telethon decides photo vs document by it) and only if it is short and simple

@@ -135,7 +135,7 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
 | `send_as` | `file`, `media` | `file` | how to send to Telegram (uploads.md, `send_as`) |
 | `priority` | `low`, `normal`, `high` | `normal` | task priority in the queue |
 | `on_conflict` | `error`, `replace`, `keep_both`, `skip` | `error` | what to do if the path is taken (uploads.md, `on_conflict`); `replace` still needs the delete right |
-| `allow_unscannable` | `true`, `false` | `false` | accept files ClamAV cannot check fully |
+| `allow_unscannable` | `true`, `false` | `false` | accept files ClamAV cannot check fully; only admin and root, ignored for `user` (flows/uploads.md) |
 | `webhook_url` | an `http(s)` URL up to 2048 characters or `null` | `null` | task webhook (background-tasks.md, "Webhooks") |
 | `previews` | `true`, `false` | `true` | **counts only for root, applies to everyone**: whether to make previews of encrypted photos, GIFs and videos. `false`: the `previewing` step is skipped for all uploads (no new `files.thumbnail` are written), `POST /api/files/previews/backfill` → `409 previews_disabled`, a running backfill stops before its next batch; previews already stored stay (cleanup: `DELETE /api/files/previews`). Everyone sees the effective value in `GET /api/account` → `previews_enabled`. For admin and user the key is just stored |
 | `antivirus` | `true`, `false` | `true` | **counts only for root, applies to everyone**: `false` skips ClamAV for every upload, each task gets the warning `scan_skipped` with `reason: "disabled"` (uploads.md, `skip_scan`). Everyone sees the effective value in `GET /api/account` → `antivirus_enabled`. For admin and user the key is just stored |

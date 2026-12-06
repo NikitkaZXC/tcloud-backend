@@ -192,7 +192,8 @@ All checks are in security.md.
 `false` by default: encrypted archives and PDFs, Office with macros and files on which ClamAV hit a content
 limit (a nested file over the limit, unpacking over `MaxScanSize`, the file count, nesting, time) are
 `unscannable`. `true`: such files are accepted, with the warning `unscannable_accepted` in the task. Viruses are rejected in
-any case.
+any case. Admin and root only: `allow_unscannable=true` from a `user` → `403 scan_bypass_forbidden` on every upload path
+(device, chunked session, from-url, each batch item), and a `user`'s `uploads.allow_unscannable` setting is ignored (treated as `false`).
 
 A file bigger than `CLAMAV_MAX_FILE_SIZE` (2147483645 bytes, the ClamAV ceiling, 2 GiB − 3 bytes) is not sent to ClamAV:
 it is accepted **always**, regardless of `allow_unscannable`, with the warning `too_big_to_scan`
@@ -202,7 +203,8 @@ file remain. A file exactly at the limit is checked as usual.
 ## `skip_scan`
 
 `false` by default, no user setting. `skip_scan=true` (query of `POST /api/uploads` and `POST /api/uploads/sessions`, body field of
-`from-url` and batch items) skips ClamAV for this one upload, for any role; the task gets the warning `scan_skipped` with
+`from-url` and batch items) skips ClamAV for this one upload, admin and root only (a `user` gets `403 scan_bypass_forbidden` on every upload path, checked
+in `UploadService._new_task` before anything else); the task gets the warning `scan_skipped` with
 `reason: "requested"`. Root's `uploads.antivirus=false` (flows/settings.md) skips ClamAV for every upload of every user,
 warning `scan_skipped` with `reason: "disabled"`; it is read in the worker when the scan step starts, so it also applies to queued
 tasks. The type check, media decoders and SHA-256 still run. `GET /api/account` → `antivirus_enabled` shows root's setting.
