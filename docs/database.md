@@ -15,6 +15,10 @@ erDiagram
     storages ||--o{ folders : "storage_id, CASCADE"
     storages ||--o{ files : "storage_id, CASCADE"
     files ||--o{ file_parts : "file_id, CASCADE"
+    storages ||--o{ share_links : "storage_id, CASCADE"
+    folders |o--o{ share_links : "folder_id, CASCADE"
+    files |o--o{ share_links : "file_id, CASCADE"
+    users ||--o{ share_links : "created_by, CASCADE"
     folders ||..o{ files : "logically folder_path = path, no FK"
 
     users {
@@ -96,6 +100,26 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
     }
+    share_links {
+        uuid id PK
+        uuid storage_id FK
+        uuid folder_id FK "NULL = storage or file link"
+        uuid file_id FK "NULL = storage or folder link"
+        uuid created_by FK
+        text token_hash UK "SHA-256 of the token"
+        text label
+        bool can_read
+        bool can_upload
+        text password_hash "argon2, NULL = no password"
+        timestamptz expires_at
+        int max_downloads
+        int downloads
+        bigint max_file_size
+        bigint max_upload_bytes
+        bigint uploaded_bytes
+        timestamptz created_at
+        timestamptz updated_at
+    }
     file_parts {
         uuid file_id PK,FK
         int index PK
@@ -118,6 +142,8 @@ does not exist yet and survives its deletion, and files and folders are linked b
 | `folder_grants` | `user_id`, `storage_id`, `path` (folder without the root, `''` is the whole storage), `recursive`, `can_read`, `can_upload`, `can_delete` | `UNIQUE(user_id, storage_id, path)`: one grant per folder, and the user's grants on every request; `storage_id`: cascade delete with the storage and the owner's grant list `GET /api/storages/{id}/grants` |
 | `files` | path (`folder_path` + `name`), size, MIME, type (`photo/video/audio/animation/document`), `sent_as`, dimensions, duration, `sha256`, `tg_message_id`, `encryption_header` (encryption header, `NULL` means the file is plaintext; security.md), `thumbnail` (our preview of an encrypted file, encrypted with its key; `NULL` for plaintext files, types without previews, generation errors and encrypted files uploaded before `0009` until `POST /api/files/previews/backfill` fills them; the column is `deferred`, listings do not read it; storage stats use `octet_length(thumbnail)`, which for a TOAST value is the size from the pointer without reading TOAST, so a separate size column is not needed) | `UNIQUE(storage_id, folder_path, name)`: one file per path; `(storage_id, folder_path text_pattern_ops)`: listing, folder sizes and subtree delete; `UNIQUE(storage_id, tg_message_id)`; `sha256`; search (flows/folders-and-files.md, "Search"): GIN `pg_trgm` on `lower(name)` for name substrings, `name` for name sort (listings), `name COLLATE tcloud_ru` / `name COLLATE tcloud_en` for search name sort in the interface language, `kind`, `mime` (and format grouping), `size`, `updated_at` for filters and sorts, `created_at` for the activity map window, partial `storage_id WHERE encryption_header IS NOT NULL` for the `encrypted` filter; partial `(kind, id) WHERE encryption_header IS NOT NULL AND thumbnail IS NULL` for preview backfill; partial `id WHERE thumbnail IS NOT NULL` for clearing all previews in batches (`DELETE /api/files/previews`); folder listing keyset indexes (`0013`): `(storage_id, folder_path, name COLLATE tcloud_ru|en, id)`, `(storage_id, folder_path, type COLLATE …, name COLLATE …, id)` (type is `coalesce(nullif(lower(substring(name, '\.([^.]*)$')), ''), kind)`), `(storage_id, folder_path, size|updated_at|created_at, id)` for `GET /api/folders` by each sort |
 | `file_parts` | parts of a file that did not fit into one Telegram message (flows/uploads.md, "Big files in parts"): `index` (0…), `tg_message_id`, `offset` and `size`, the part's place in the stored stream (ciphertext for encrypted files, the file itself for plaintext ones). Rows exist **only** for multi-part files; part 0 is the same `files.tg_message_id`; `files.size`/`sha256` describe the whole plaintext file, stats still count only `files` | `PRIMARY KEY(file_id, index)`: a file's parts in order (download, archive, delete); `ix_file_parts_message (tg_message_id)`: a Telegram message deletion event finds the file by any part (joined on `files.storage_id`; message ids are unique only within a channel, so there is no unique index on `tg_message_id`); `file_id` `ON DELETE CASCADE` |
+
+| `share_links` | public links (flows/shares.md): target (`storage_id`, optional `folder_id` or `file_id`), `created_by`, SHA-256 `token_hash` (the token itself is never stored), `label`, mode `can_read`/`can_upload` (`CHECK` at least one; a file link cannot upload), argon2 `password_hash`, `expires_at`, `max_downloads`/`downloads`, `max_file_size`, `max_upload_bytes`/`uploaded_bytes` (counters changed by single conditional `UPDATE`s) | `UNIQUE(token_hash)`: the lookup on every public request; `ix_share_links_storage_id`: the storage's links and close of a whole storage; `ix_share_links_folder_id`, `ix_share_links_file_id`: FK cascades and close of a folder (`folder_id IN (folders below)`, `file_id IN (files below)`, via the `folders`/`files` prefix indexes); `ix_share_links_created_by`: "links I created" and the cascade on user delete |
 
 `_`, `%` and `\` are escaped before `LIKE` (`\` is forbidden in paths, so it is the escape character; a search string may contain it).
 The `pg_trgm` extension is created by migration `0006` (`CREATE EXTENSION IF NOT EXISTS`; `postgres:18` ships it as trusted,
@@ -152,6 +178,7 @@ Upload tasks are not stored in the DB: the queue is RabbitMQ, status and progres
 | `0014` | data: MIME by extension (`text/plain`, `text/markdown`, …) for documents stored as `application/octet-stream` |
 | `0015` | `file_parts` and `ix_file_parts_message`: files bigger than one Telegram message |
 | `0016` | `users.pending`, `ix_users_pending`; `UNIQUE(login)` replaced by `ux_users_login_lower` (the upgrade stops with the list of clashing logins if two users differ only by case: rename or delete one and rerun); `storages.owner_id` + `ix_storages_owner_id` |
+| `0017` | `share_links` with its indexes and checks (flows/shares.md) |
 
 New revision: `uv run alembic revision --autogenerate -m "..."`. Existing files are never edited.
 `tests/integration/test_migrations.py` checks that the models match the migrations and that everything downgrades to `base` and back.

@@ -64,6 +64,7 @@ sequenceDiagram
 | Регистрация | `GET /auth/register/challenge`, `POST /auth/register`, `POST /users/{id}/approve` | proof-of-work, аккаунт ждёт одобрения админа |
 | Telegram (root) | `POST /telegram/{api\|upload\|download}/qr\|code\|sign-in\|password` | вход в сессии Telegram |
 | Пользователи | `GET\|POST /users`, `PUT /users/{id}/grants`, `POST /users/{id}/api-keys`, `GET /users/{id}/sessions` | пользователи, гранты, API-ключи, сеансы (root) |
+| Публичные ссылки | `POST\|GET /shares`, `GET /storages/{id}/shares`, `PATCH\|DELETE /shares/{id}`, `POST /shares/close`; публичные `/public/shares/{token}[/items\|/unlock\|/uploads\|/files/{id}/download\|thumb]` | доступ без аккаунта к хранилищу, папке или файлу: просмотр, приём файлов или оба, пароль, срок, лимиты |
 | Хранилища | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET\|PUT /storages/{id}/grants`, `GET /storages/activity` | каналы Telegram (принадлежат создателю), гранты владельца, индикаторы чтения и записи |
 | Папки | `GET\|POST\|DELETE /folders?path=`, `POST /folders/archive[/selection]` | листинг, создание, удаление, архив |
 | Файлы | `GET /files/{id}`, `/files/{id}/download`, `/files/{id}/thumb`, `/files/search`, `DELETE /files/{id}` | метаданные, скачивание с `Range`, превью, поиск |

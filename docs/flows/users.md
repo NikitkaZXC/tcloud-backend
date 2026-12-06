@@ -234,6 +234,8 @@ PUT /api/users/{id}/grants
   A whole folder can be deleted only with a recursive `can_delete` grant, since the whole subtree is deleted.
 - The rights of several grants add up. A folder has at most one grant: a repeated `PUT` with the same `path` replaces it.
 - `GET /api/users/{id}/grants` shows the grants, `DELETE /api/users/{id}/grants/{grant_id}` revokes one. Changes apply from the next request.
+- The frontend presets: View = `can_read`, Upload = `can_upload`, Edit = all three (flows/shares.md "Grants presets").
+  `POST /api/shares/close` deletes the grants on a folder and below together with its public links.
 - The folder of a grant may not exist yet. Grants are not deleted with the folder (if the folder is created again, access comes back),
   they are deleted with the storage or the user.
 

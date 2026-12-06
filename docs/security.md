@@ -77,6 +77,10 @@
 | `PREVIEWS_BACKFILL_USER` | 3 / 3600 s | user | `POST /api/files/previews/backfill` |
 | `PREVIEWS_CLEAR_USER` | 3 / 3600 s | user | `DELETE /api/files/previews` |
 | `FILE_READ_USER` | 3000 / 60 s | user | `GET /api/files/{id}/download`, `/files/{id}/thumb`, `/tasks/{id}/archive`, instead of the shared rule, so that the grid of a big folder does not hit 429 |
+| `SHARE_IP` | 600 / 60 s | IP | every `/api/public/shares/{token}/*` route |
+| `SHARE_UPLOAD_IP` | 60 / 60 s | IP | `POST /api/public/shares/{token}/uploads`, on top of `SHARE_IP` |
+| `SHARE_UNLOCK_IP` | 10 / 60 s | IP | `POST /api/public/shares/{token}/unlock` (every attempt counts) |
+| `SHARE_UNLOCK_LINK` | 30 / 900 s | link (`sha256(token)`) | the same, per link from all IPs |
 | `API_USER` | 1200 / 60 s | user | every other signed-in endpoint (routers users, telegram, settings, storages, folders, uploads/tasks, files; `GET /api/account`; `/auth/logout/all`, `/auth/sessions*`, `/auth/password`), on top of their own rules |
 
 The client IP is `request.client.host`; IP limits key IPv6 clients by their `/64` network (one end site usually owns a
@@ -161,7 +165,7 @@ Details in flows/uploads.md, "From a device in chunks".
   which is not in `APP_ALLOWED_ORIGINS` get `403 cross_site_request`. Requests without `Origin` (scripts, curl) pass.
   If the proxy changes `Host`, add the external address to `APP_ALLOWED_ORIGINS`. Together with `SameSite=lax` this closes
   CSRF on cookies.
-- `SecurityHeadersMiddleware` on every response: `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`,
+- `SecurityHeadersMiddleware` on every response: `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`,
   COOP/CORP, `Permissions-Policy`; CSP `default-src 'none'` and `Cache-Control: no-store` unless the route set its own
   (except the Swagger paths, `settings.app.docs_paths`, since Swagger would not load otherwise); HSTS with `JWT_SECURE=true`.
 
@@ -194,6 +198,32 @@ shown on the tcloud address.
   the list; SVG is never media), also with `nosniff` and `sandbox`.
 - `GET /api/tasks/{id}/archive`: `attachment`, the archive MIME, `nosniff`, `Content-Security-Policy: sandbox`.
 - `/thumb` and `/storages/{id}/photo` serve only JPEG that we got from Telegram or made ourselves, with `nosniff`.
+
+## Public share links
+
+Links give people without an account access to a storage, folder or file (flows/shares.md). Threat model and answers:
+
+- Token guessing: `secrets.token_urlsafe(32)` (256 bits), only its SHA-256 is stored (`UNIQUE token_hash`), so a DB leak
+  does not give working links; the token is shown once. Plain SHA-256 is enough for a 256-bit random value (no HMAC/argon2 needed).
+- Probing: unknown, expired, revoked, exhausted and orphaned links answer the same `404 share_not_found`; all public routes
+  are limited per IP (`SHARE_IP`).
+- Stale rights: the link is checked in the DB on every request, including that its creator is active and still owner/admin/root.
+  Blocking, demoting, deleting the creator, revoking the link or deleting its target take effect on the next request.
+- Password brute force: argon2 hash; attempts limited per IP and per link (`SHARE_UNLOCK_*`). The unlock cookie is an
+  HMAC bound to the link id and the current password hash, HttpOnly, `SameSite=Strict`, `Path` = the link's API path, 1 h; changing
+  the password or deleting the link invalidates it. Tokens and passwords are never logged.
+- Escaping the subtree: relative paths are validated segment by segment (`check_segment`) and appended to the link folder;
+  file requests check the file row is the link's file or below its folder. Ids of other files answer `404 file_not_found`.
+- Name disclosure in drop boxes: upload-only links cannot list, download or get thumbnails, uploads never replace
+  (`keep_both`) and answer only `{status, size}`. A collision with an upload running at the same moment answers
+  `409 upload_in_progress` without the path; it tells the uploader only that someone is uploading that very name right now.
+- Abuse of uploads: antivirus is forced (`force_scan`, root's `uploads.antivirus=false` and admin bypasses do not apply), files above
+  the ClamAV limit are refused, `max_file_size`/`max_upload_bytes` are enforced by atomic SQL, `SHARE_UPLOAD_IP`, plus the
+  creator's temp quota and Telegram send quota (the task is the creator's).
+- Leaking via Referer, caches and search engines: `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`,
+  `Cache-Control: no-store` for JSON and `private, no-cache` for bodies. Downloads keep the sandboxed rules ("Downloads").
+- Responses never contain owner logins, storage ids or Telegram details. The token is in the page URL `/s/<token>`, so
+  anyone with the URL has the link: that is the design; use a password or expiry for sensitive data.
 
 ## Outgoing requests (URLs and webhooks)
 
