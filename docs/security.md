@@ -35,6 +35,9 @@
   unlocked, known and unknown answers take the same time. Known limits: the unknown-login counter expires 24 h after the
   last failure (a real user's counter lives until a successful sign-in), and if Redis is down unknown logins just get `401`
   (fail open).
+- Storage creation by `user` accounts is capped per user (`APP_USER_MAX_STORAGES`, `409 storage_limit`) and for all of
+  them together (`APP_USERS_MAX_STORAGES`, `409 storages_full`), on top of `STORAGE_CREATE_USER`: every storage is a channel of
+  the single Telegram account, so registered users cannot exhaust its channel limit (flows/storages.md).
 - The port is published only on `127.0.0.1`. Postgres and ClamAV are not exposed.
 
 ## Rate limiting

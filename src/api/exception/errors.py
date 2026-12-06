@@ -90,6 +90,7 @@ STATUS_BY_CODE = {
     "pow_expired": status.HTTP_400_BAD_REQUEST,
     "pow_reused": status.HTTP_409_CONFLICT,
     "storage_limit": status.HTTP_409_CONFLICT,
+    "storages_full": status.HTTP_409_CONFLICT,
     "scan_bypass_forbidden": status.HTTP_403_FORBIDDEN,
 }
 

@@ -14,6 +14,7 @@ from src.application.exception import (
     StorageLimitError,
     StorageNotFoundError,
     StoragePhotoNotFoundError,
+    StoragesFullError,
 )
 from src.application.schemas import (
     Actor,
@@ -89,7 +90,13 @@ class StorageService:
         self, actor: Actor, data: StorageServiceCreate
     ) -> StorageServiceRead:
         if not actor.is_admin:
-            await UserRepository(self._session).get_for_update(actor.user_id)
+            await self._repo.lock_user_storages()
+            total = settings.app.USERS_MAX_STORAGES
+            if await self._repo.count_user_owned() >= total:
+                raise StoragesFullError(
+                    "users already own the maximum number of storages, ask an admin",
+                    limit=total,
+                )
             limit = settings.app.USER_MAX_STORAGES
             if len(await self._repo.owned_ids(actor.user_id)) >= limit:
                 raise StorageLimitError(

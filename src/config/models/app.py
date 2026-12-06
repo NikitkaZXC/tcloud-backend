@@ -23,6 +23,7 @@ class AppSettings(BaseSettings):
     MAX_BODY_SIZE: int = 1024 * 1024
     MAX_PENDING_USERS: int = 100
     USER_MAX_STORAGES: int = 3
+    USERS_MAX_STORAGES: int = 300
     REGISTER_POW_BITS: int = Field(default=17, ge=0, le=32)
     REGISTER_POW_TTL: int = 300
     DOCS_URL: str = "/docs"

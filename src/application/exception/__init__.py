@@ -28,6 +28,7 @@ from .storage import (
     StorageLimitError,
     StorageNotFoundError,
     StoragePhotoNotFoundError,
+    StoragesFullError,
 )
 from .upload import (
     ArchiveExpiredError,
@@ -133,5 +134,6 @@ __all__ = [
     "UserNotPendingError",
     "UserPendingError",
     "StorageLimitError",
+    "StoragesFullError",
     "ScanBypassForbiddenError",
 ]

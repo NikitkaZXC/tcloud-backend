@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -406,3 +407,46 @@ async def test_owner_grant_rules(world, client, make_user, engine):
 async def test_admin_task_still_sees_foreign_task(world):
     task = await wait_task(world.clients["admin"], world.docs_task)
     assert task["status"] == "done"
+
+
+def slow_channels(telegram, monkeypatch) -> None:
+    create = telegram.create_channel
+
+    async def slow(title: str, about: str) -> int:
+        await asyncio.sleep(0.1)
+        return await create(title, about)
+
+    monkeypatch.setattr(telegram, "create_channel", slow)
+
+
+async def test_global_cap_on_user_storages(world, telegram, monkeypatch):
+    monkeypatch.setattr(settings.app, "USERS_MAX_STORAGES", 3)
+    owner, outsider, reader, admin = (
+        world.clients[name] for name in ("owner", "outsider", "reader", "admin")
+    )
+    assert (await owner.post("/storages", json={"name": "Third"})).status_code == 201
+    response = await outsider.post("/storages", json={"name": "Over"})
+    assert response.status_code == 409 and response.json()["error"] == {
+        "code": "storages_full",
+        "message": "users already own the maximum number of storages, ask an admin",
+        "limit": 3,
+    }
+    assert (await admin.post("/storages", json={"name": "Admin"})).status_code == 201
+    monkeypatch.setattr(settings.app, "USERS_MAX_STORAGES", 4)
+    slow_channels(telegram, monkeypatch)
+    responses = await asyncio.gather(
+        outsider.post("/storages", json={"name": "Race1"}),
+        reader.post("/storages", json={"name": "Race2"}),
+    )
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    assert {code(r) for r in responses if r.status_code == 409} == {"storages_full"}
+
+
+async def test_per_user_cap_is_race_safe(world, telegram, monkeypatch):
+    monkeypatch.setattr(settings.app, "USER_MAX_STORAGES", 2)
+    slow_channels(telegram, monkeypatch)
+    owner = world.clients["owner"]
+    responses = await asyncio.gather(
+        *(owner.post("/storages", json={"name": f"R{index}"}) for index in range(3))
+    )
+    assert sorted(response.status_code for response in responses) == [201, 409, 409]

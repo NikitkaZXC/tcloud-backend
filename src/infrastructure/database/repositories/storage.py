@@ -1,10 +1,13 @@
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.infrastructure.database.models import FileDB, StorageDB
+from src.infrastructure.database.models import FileDB, StorageDB, UserDB
 from src.infrastructure.database.repositories.like import readable
+from src.infrastructure.enums import UserRole
+
+USER_STORAGES_LOCK = 7_310_001
 
 
 class StorageRepository:
@@ -37,6 +40,19 @@ class StorageRepository:
             select(StorageDB.id).where(StorageDB.owner_id == user_id)
         )
         return list(result.all())
+
+    async def lock_user_storages(self) -> None:
+        await self._session.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"), {"key": USER_STORAGES_LOCK}
+        )
+
+    async def count_user_owned(self) -> int:
+        return await self._session.scalar(
+            select(func.count())
+            .select_from(StorageDB)
+            .join(UserDB, UserDB.id == StorageDB.owner_id)
+            .where(UserDB.role == UserRole.USER)
+        )
 
     async def create(self, chat_id: int, owner_id: UUID | None = None) -> StorageDB:
         storage = StorageDB(tg_chat_id=chat_id, owner_id=owner_id)

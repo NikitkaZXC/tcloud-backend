@@ -4,7 +4,7 @@ A storage is a private Telegram channel (broadcast, no username and no invite li
 
 | Action | Endpoint | What happens |
 |---|---|---|
-| Create | `POST /api/storages` `{name, description?}` | any signed-in user; `CreateChannelRequest`, a DB row with `owner_id` = the creator, a response with the UUID. A non-admin who already owns `APP_USER_MAX_STORAGES` (3) storages → `409 storage_limit` (counted under a row lock on the user, so parallel requests cannot pass it). The account is already in 500 (1000 with Premium) channels and groups → `409 channels_limit`; at most `RATE_LIMIT_STORAGE_CREATE_USER` (5 per hour) per user → `429 rate_limited` |
+| Create | `POST /api/storages` `{name, description?}` | any signed-in user; `CreateChannelRequest`, a DB row with `owner_id` = the creator, a response with the UUID. Non-admins only: when storages owned by `user`-role accounts together reach `APP_USERS_MAX_STORAGES` (300) → `409 storages_full` (`{"code": "storages_full", "message", "limit"}`), and a user who already owns `APP_USER_MAX_STORAGES` (3) → `409 storage_limit` (`limit`). Both are counted under one transaction-level Postgres advisory lock (`StorageRepository.lock_user_storages`, held until the commit, including the Telegram call), so parallel requests cannot pass either cap; non-admin creates are serialized system-wide, admins are never limited or locked. Every user-created storage is a channel of the one Telegram account (≈500 channels), hence the global cap. The account is already in 500 (1000 with Premium) channels and groups → `409 channels_limit`; at most `RATE_LIMIT_STORAGE_CREATE_USER` (5 per hour) per user → `429 rate_limited` |
 | List | `GET /api/storages` | ids from the DB + title/description/photo from Telegram (`GetFullChannel` per channel, cached in Redis for 10 min, see below); an unavailable channel → `available: false`; `files` and `total_size` (plaintext size), `preview_count` and `preview_bytes` (files with our preview in `files.thumbnail` and the sum of `octet_length(thumbnail)`) in one `GROUP BY storage_id` query over all storages, only files the user can read (as for a single storage) |
 | One | `GET /api/storages/{id}` | the same for one storage |
 | Update | `PATCH /api/storages/{id}` `{name?, description?}` (owner, admin) | `EditTitle` / `EditChatAbout`; unchanged values do not make Telegram fail |
@@ -20,7 +20,9 @@ sequenceDiagram
     participant R as Redis
     C->>S: POST /api/storages {name, description}
     opt not admin
-        S->>DB: SELECT users FOR UPDATE, count storages WHERE owner_id
+        S->>DB: pg_advisory_xact_lock, count storages of user-role owners
+        S-->>C: 409 storages_full (APP_USERS_MAX_STORAGES reached)
+        S->>DB: count storages WHERE owner_id
         S-->>C: 409 storage_limit (owns APP_USER_MAX_STORAGES)
     end
     S->>TG: channels.createChannel (broadcast)
