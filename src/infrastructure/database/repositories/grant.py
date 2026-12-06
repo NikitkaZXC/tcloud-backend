@@ -1,9 +1,10 @@
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infrastructure.database.models import FolderGrantDB, UserDB
+from src.infrastructure.database.repositories.like import folder_and_below
 
 
 class GrantRepository:
@@ -50,3 +51,9 @@ class GrantRepository:
     async def delete(self, grant: FolderGrantDB) -> None:
         await self._session.delete(grant)
         await self._session.flush()
+
+    async def delete_below(self, storage_id: UUID, folder: str) -> int:
+        statement = delete(FolderGrantDB).where(FolderGrantDB.storage_id == storage_id)
+        if folder:
+            statement = statement.where(folder_and_below(FolderGrantDB.path, folder))
+        return (await self._session.execute(statement)).rowcount

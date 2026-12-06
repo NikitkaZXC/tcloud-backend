@@ -374,6 +374,8 @@ class UploadPipeline:
             await self._store.update(task["id"], waiting=None)
 
     async def _scan_skipped(self, task: dict) -> str | None:
+        if task["params"].get("force_scan"):
+            return None
         if task["params"].get("skip_scan"):
             return "requested"
         async with self._runtime.session_factory() as session:

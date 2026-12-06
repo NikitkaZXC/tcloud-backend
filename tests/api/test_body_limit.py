@@ -83,4 +83,5 @@ def test_only_body_streaming_routes_are_exempt():
         ("POST", "/api/uploads"),
         ("PUT", "/api/uploads/sessions/{session_id}"),
         ("PUT", "/api/storages/{storage_id}/photo"),
+        ("POST", "/api/public/shares/{token}/uploads"),
     }

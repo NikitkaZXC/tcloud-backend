@@ -1,0 +1,493 @@
+import hashlib
+import hmac
+import secrets
+import time
+import unicodedata
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from uuid import UUID
+
+from loguru import logger
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.application.exception import (
+    FileTooLargeError,
+    FolderNotFoundError,
+    LengthRequiredError,
+    ShareForbiddenError,
+    ShareLinkNotFoundError,
+    ShareModeError,
+    ShareNotFoundError,
+    SharePasswordInvalidError,
+    SharePasswordRequiredError,
+    ShareQuotaError,
+    StorageMismatchError,
+    StoredFileNotFoundError,
+    UploadInProgressError,
+)
+from src.application.schemas import (
+    Actor,
+    FolderEntryServiceRead,
+    FolderListingServiceCreate,
+    PublicFileServiceRead,
+    PublicFolderServiceRead,
+    PublicListingServiceRead,
+    PublicShareServiceRead,
+    ShareCloseServiceRead,
+    ShareCreatedServiceRead,
+    ShareServiceCreate,
+    ShareServiceRead,
+    ShareServiceUpdate,
+    ShareUploadServiceRead,
+    UploadServiceCreate,
+)
+from src.application.services.file import FileService, Piece
+from src.application.services.folder import FolderService
+from src.application.services.storage import StorageService, root_settings
+from src.application.services.upload import UploadService
+from src.application.services.user_auth import UserAuthService
+from src.config import settings
+from src.infrastructure.database.models import FileDB, ShareLinkDB
+from src.infrastructure.database.repositories import (
+    FileRepository,
+    FolderRepository,
+    GrantRepository,
+    ShareRepository,
+    UserRepository,
+)
+from src.infrastructure.enums import Permission
+from src.infrastructure.security import hash_password, hash_secret, verify_password
+from src.utilities.parsers import (
+    InvalidPathError,
+    check_segment,
+    join_path,
+    split_folder,
+)
+
+UNLOCK_TTL = 3600
+NOT_FOUND = "share link not found"
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def unlock_signature(link: ShareLinkDB, expires: int) -> str:
+    return hash_secret(f"share-unlock:{link.id}:{expires}:{link.password_hash}")
+
+
+def relative(raw: str | None) -> str:
+    if not raw:
+        return ""
+    segments = unicodedata.normalize("NFC", raw).split("/")
+    for segment in segments:
+        check_segment(segment)
+    return "/".join(segments)
+
+
+def below(root: str, rest: str) -> str:
+    return "/".join(part for part in (root, rest) if part)
+
+
+@dataclass
+class Share:
+    link: ShareLinkDB
+    folder: str
+    actor: Actor
+
+    @property
+    def readable(self) -> bool:
+        link = self.link
+        return link.can_read and (
+            link.max_downloads is None or link.downloads < link.max_downloads
+        )
+
+    @property
+    def uploadable(self) -> bool:
+        link = self.link
+        return link.can_upload and (
+            link.max_upload_bytes is None or link.uploaded_bytes < link.max_upload_bytes
+        )
+
+    def holds(self, file: FileDB) -> bool:
+        if self.link.file_id:
+            return file.id == self.link.file_id
+        return file.storage_id == self.link.storage_id and (
+            not self.folder
+            or file.folder_path == self.folder
+            or file.folder_path.startswith(self.folder + "/")
+        )
+
+
+class ShareService:
+    def __init__(
+        self,
+        session: AsyncSession,
+        storage_service: StorageService,
+        file_service: FileService,
+        folder_service: FolderService,
+        upload_service: UploadService,
+        auth_service: UserAuthService,
+    ) -> None:
+        self._session = session
+        self._storages = storage_service
+        self._file_service = file_service
+        self._folder_service = folder_service
+        self._uploads = upload_service
+        self._auth = auth_service
+        self._repo = ShareRepository(session)
+        self._files = FileRepository(session)
+        self._folders = FolderRepository(session)
+        self._grants = GrantRepository(session)
+        self._users = UserRepository(session)
+
+    async def _target(
+        self, actor: Actor, path: str | None, file_id: UUID | None
+    ) -> tuple[UUID, str, UUID | None, UUID | None]:
+        if file_id:
+            found = await self._files.get_with_chat(file_id)
+            if not found:
+                raise StoredFileNotFoundError("file not found")
+            file = found[0]
+            self._storages.check_owner(actor, file.storage_id)
+            return file.storage_id, file.folder_path, None, file.id
+        storage_id, folder = split_folder(path)
+        self._storages.check_owner(actor, storage_id)
+        await self._storages.get_db(storage_id)
+        if not folder:
+            return storage_id, "", None, None
+        found = await self._folders.get_by_path(storage_id, folder)
+        if not found:
+            raise FolderNotFoundError("folder not found")
+        return storage_id, folder, found.id, None
+
+    async def create(
+        self, actor: Actor, data: ShareServiceCreate
+    ) -> ShareCreatedServiceRead:
+        if not (data.can_read or data.can_upload):
+            raise ShareModeError("a link must allow viewing, uploading or both")
+        storage_id, _, folder_id, file_id = await self._target(
+            actor, data.path, data.file_id
+        )
+        if file_id and data.can_upload:
+            raise ShareModeError("a link to a file can only be a view link")
+        token = secrets.token_urlsafe(32)
+        link = await self._repo.create(
+            storage_id=storage_id,
+            folder_id=folder_id,
+            file_id=file_id,
+            created_by=actor.user_id,
+            token_hash=token_hash(token),
+            label=data.label,
+            can_read=data.can_read,
+            can_upload=data.can_upload,
+            password_hash=(
+                await hash_password(data.password) if data.password else None
+            ),
+            expires_at=data.expires_at,
+            max_downloads=data.max_downloads,
+            max_file_size=data.max_file_size,
+            max_upload_bytes=data.max_upload_bytes,
+        )
+        await self._session.commit()
+        logger.info(
+            "Share link {} created on storage {} by {}",
+            link.id,
+            storage_id,
+            actor.user_id,
+        )
+        read = ShareServiceRead.from_row(*await self._repo.get_row(link.id))
+        return ShareCreatedServiceRead(
+            **read.model_dump(), token=token, url=f"/s/{token}"
+        )
+
+    async def storage_links(
+        self,
+        actor: Actor,
+        storage_id: UUID,
+        path: str | None,
+        file_id: UUID | None,
+    ) -> list[ShareServiceRead]:
+        self._storages.check_owner(actor, storage_id)
+        await self._storages.get_db(storage_id)
+        if path is not None:
+            target, folder = split_folder(path)
+            if target != storage_id:
+                raise StorageMismatchError("the path must be inside this storage")
+            path = join_path(storage_id, folder)
+        links = [
+            ShareServiceRead.from_row(*row)
+            for row in await self._repo.get_by_storage(storage_id)
+        ]
+        return [
+            link
+            for link in links
+            if (path is None or (link.kind != "file" and link.path == path))
+            and (file_id is None or link.file_id == file_id)
+        ]
+
+    async def my_links(self, actor: Actor) -> list[ShareServiceRead]:
+        return [
+            ShareServiceRead.from_row(*row)
+            for row in await self._repo.get_by_creator(actor.user_id)
+        ]
+
+    async def _managed(self, actor: Actor, link_id: UUID) -> ShareLinkDB:
+        link = await self._repo.get_by_id(link_id)
+        if not link or not (
+            actor.is_admin
+            or link.storage_id in actor.owned
+            or link.created_by == actor.user_id
+        ):
+            raise ShareLinkNotFoundError("share link not found")
+        return link
+
+    async def update(
+        self, actor: Actor, link_id: UUID, data: ShareServiceUpdate
+    ) -> ShareServiceRead:
+        link = await self._managed(actor, link_id)
+        values = data.model_dump(exclude_unset=True)
+        if "password" in values:
+            password = values.pop("password")
+            link.password_hash = await hash_password(password) if password else None
+        for name, value in values.items():
+            setattr(link, name, value)
+        await self._session.commit()
+        logger.info("Share link {} changed by {}", link_id, actor.user_id)
+        return ShareServiceRead.from_row(*await self._repo.get_row(link_id))
+
+    async def delete(self, actor: Actor, link_id: UUID) -> None:
+        link = await self._managed(actor, link_id)
+        await self._repo.delete(link)
+        await self._session.commit()
+        logger.info("Share link {} deleted by {}", link_id, actor.user_id)
+
+    async def close(
+        self, actor: Actor, path: str | None, file_id: UUID | None
+    ) -> ShareCloseServiceRead:
+        storage_id, folder, _, file = await self._target(actor, path, file_id)
+        if file:
+            links, grants = await self._repo.delete_for_file(file), 0
+        else:
+            links = await self._repo.delete_below(storage_id, folder)
+            grants = await self._grants.delete_below(storage_id, folder)
+        await self._session.commit()
+        logger.info(
+            "Closed {} by {}: {} share links and {} grants deleted",
+            join_path(storage_id, folder) if not file else file,
+            actor.user_id,
+            links,
+            grants,
+        )
+        return ShareCloseServiceRead(links=links, grants=grants)
+
+    async def _find(self, token: str) -> Share:
+        found = await self._repo.get_valid(token_hash(token))
+        if not found:
+            raise ShareNotFoundError(NOT_FOUND)
+        link, folder = found
+        creator = await self._users.get_by_id(link.created_by)
+        share = Share(link, folder or "", await self._auth.actor(creator))
+        if not (share.readable or share.uploadable):
+            raise ShareNotFoundError(NOT_FOUND)
+        return share
+
+    async def resolve(self, token: str, unlock: str | None) -> Share:
+        share = await self._find(token)
+        if share.link.password_hash and not self._unlocked(share.link, unlock):
+            raise SharePasswordRequiredError("this link is protected by a password")
+        return share
+
+    @staticmethod
+    def _unlocked(link: ShareLinkDB, unlock: str | None) -> bool:
+        expires, _, signature = (unlock or "").partition(".")
+        if not expires.isdigit() or int(expires) < time.time():
+            return False
+        return hmac.compare_digest(signature, unlock_signature(link, int(expires)))
+
+    async def unlock(self, token: str, password: str) -> tuple[str, int]:
+        share = await self._find(token)
+        link = share.link
+        if link.password_hash and not await verify_password(
+            password, link.password_hash
+        ):
+            logger.warning("Wrong password for share link {}", link.id)
+            raise SharePasswordInvalidError("wrong password")
+        expires = int(time.time()) + UNLOCK_TTL
+        return f"{expires}.{unlock_signature(link, expires)}", UNLOCK_TTL
+
+    async def _max_file_size(self) -> int:
+        limits = [
+            settings.antivirus.MAX_FILE_SIZE,
+            (await root_settings(self._session)).uploads.max_file_size,
+        ]
+        return min(limit for limit in limits if limit)
+
+    async def info(self, share: Share) -> PublicShareServiceRead:
+        link = share.link
+        file = None
+        if link.file_id:
+            file = (await self._files.get_with_chat(link.file_id))[0]
+            name = file.name
+        elif share.folder:
+            name = share.folder.rpartition("/")[2]
+        else:
+            storage = await self._storages.get_db(link.storage_id)
+            info = (await self._storages.channel_infos([storage.tg_chat_id])).get(
+                storage.tg_chat_id
+            )
+            name = info.title if info else ""
+        limit = await self._max_file_size()
+        return PublicShareServiceRead(
+            kind="file" if link.file_id else "folder" if link.folder_id else "storage",
+            name=name,
+            can_read=share.readable,
+            can_upload=share.uploadable,
+            expires_at=link.expires_at,
+            downloads_left=(
+                None
+                if link.max_downloads is None
+                else max(link.max_downloads - link.downloads, 0)
+            ),
+            max_file_size=min(limit, link.max_file_size or limit),
+            upload_bytes_left=(
+                None
+                if link.max_upload_bytes is None
+                else max(link.max_upload_bytes - link.uploaded_bytes, 0)
+            ),
+            file=PublicFileServiceRead.from_db(file) if file else None,
+        )
+
+    @staticmethod
+    def _require_read(share: Share) -> None:
+        if not share.readable:
+            raise ShareForbiddenError("this link does not allow viewing")
+
+    async def listing(
+        self, share: Share, raw_path: str | None, params: FolderListingServiceCreate
+    ) -> PublicListingServiceRead:
+        self._require_read(share)
+        if share.link.file_id:
+            raise ShareForbiddenError("this link shares a single file")
+        rest = relative(raw_path)
+        listing = await self._folder_service.get_listing(
+            share.actor,
+            join_path(share.link.storage_id, below(share.folder, rest)),
+            params,
+        )
+        return PublicListingServiceRead(
+            path=rest,
+            size=listing.size,
+            total_files=listing.total_files,
+            total_folders=listing.total_folders,
+            direct_files=listing.direct_files,
+            items=[
+                (
+                    PublicFolderServiceRead(
+                        id=item.id,
+                        name=item.name,
+                        path=below(rest, item.name),
+                        size=item.size,
+                        files=item.files,
+                        created_at=item.created_at,
+                        updated_at=item.updated_at,
+                    )
+                    if isinstance(item, FolderEntryServiceRead)
+                    else PublicFileServiceRead(
+                        **item.model_dump(
+                            include=set(PublicFileServiceRead.model_fields)
+                            - {"type", "id"}
+                        ),
+                        id=item.uuid,
+                    )
+                )
+                for item in listing.items
+            ],
+            next_cursor=listing.next_cursor,
+        )
+
+    async def _file(self, share: Share, file_id: UUID) -> None:
+        self._require_read(share)
+        file, _ = await self._file_service.get_db(share.actor, file_id, Permission.READ)
+        if not share.holds(file):
+            raise StoredFileNotFoundError("file not found")
+
+    async def open_download(
+        self, share: Share, file_id: UUID, if_none_match: str | None
+    ) -> tuple[FileDB, int, list[Piece] | None]:
+        await self._file(share, file_id)
+        return await self._file_service.open_download(
+            share.actor, file_id, if_none_match
+        )
+
+    async def count_download(self, share: Share) -> None:
+        counted = await self._repo.count_download(share.link.id)
+        await self._session.commit()
+        if not counted:
+            raise ShareNotFoundError(NOT_FOUND)
+
+    async def thumbnail(
+        self, share: Share, file_id: UUID, if_none_match: str | None
+    ) -> tuple[str, bytes | None]:
+        await self._file(share, file_id)
+        return await self._file_service.get_thumbnail(
+            share.actor, file_id, if_none_match
+        )
+
+    async def upload(
+        self,
+        share: Share,
+        raw_path: str | None,
+        name: str,
+        size: int | None,
+        body: AsyncIterator[bytes],
+    ) -> ShareUploadServiceRead:
+        link = share.link
+        link_id, storage_id = link.id, link.storage_id
+        if not link.can_upload:
+            raise ShareForbiddenError("this link does not accept uploads")
+        rest = relative(raw_path)
+        if rest and not share.readable:
+            raise ShareForbiddenError("this link accepts files only into its folder")
+        if size is None:
+            raise LengthRequiredError("Content-Length header is required")
+        limit = await self._max_file_size()
+        limit = min(limit, link.max_file_size or limit)
+        if size > limit:
+            raise FileTooLargeError(
+                f"file is {size} bytes, this link accepts at most {limit}", limit=limit
+            )
+        if "/" in name:
+            raise InvalidPathError("the file name cannot contain '/'")
+        check_segment(name, new=True)
+        folder = below(share.folder, rest)
+        if rest and not await self._folders.exists(storage_id, folder):
+            raise FolderNotFoundError("folder not found")
+        if not await self._repo.reserve_upload(link_id, size):
+            await self._session.rollback()
+            raise ShareQuotaError("the upload does not fit the limit of this link")
+        await self._session.commit()
+        data = UploadServiceCreate(
+            path=join_path(storage_id, folder, name),
+            size=size,
+            send_as="file",
+            on_conflict="keep_both",
+            priority="normal",
+            allow_unscannable=False,
+            skip_scan=False,
+            callback_url="",
+            force_scan=True,
+        )
+        try:
+            await self._uploads.upload(share.actor, data, body)
+        except BaseException as error:
+            await self._session.rollback()
+            await self._repo.refund_upload(link_id, size)
+            await self._session.commit()
+            if isinstance(error, UploadInProgressError):
+                raise UploadInProgressError(
+                    "another upload with this name is in progress, retry"
+                ) from None
+            raise
+        logger.info("Share link {} accepted an upload of {} bytes", link_id, size)
+        return ShareUploadServiceRead(size=size)

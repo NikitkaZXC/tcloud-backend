@@ -8,6 +8,7 @@ from .health import HealthService
 from .pipeline import UploadPipeline
 from .previews import PreviewBackfill
 from .settings import SettingsService
+from .share import ShareService
 from .storage import StorageService
 from .sweeper import TaskSweeper
 from .task import TaskService
@@ -25,6 +26,7 @@ __all__ = [
     "HealthService",
     "PreviewBackfill",
     "SettingsService",
+    "ShareService",
     "StorageService",
     "TaskService",
     "TaskSweeper",

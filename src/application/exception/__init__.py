@@ -23,6 +23,15 @@ from .folder import (
     StorageRootError,
     TooManyItemsError,
 )
+from .share import (
+    ShareForbiddenError,
+    ShareLinkNotFoundError,
+    ShareModeError,
+    ShareNotFoundError,
+    SharePasswordInvalidError,
+    SharePasswordRequiredError,
+    ShareQuotaError,
+)
 from .storage import (
     StorageBusyError,
     StorageLimitError,
@@ -136,4 +145,11 @@ __all__ = [
     "StorageLimitError",
     "StoragesFullError",
     "ScanBypassForbiddenError",
+    "ShareForbiddenError",
+    "ShareLinkNotFoundError",
+    "ShareModeError",
+    "ShareNotFoundError",
+    "SharePasswordInvalidError",
+    "SharePasswordRequiredError",
+    "ShareQuotaError",
 ]

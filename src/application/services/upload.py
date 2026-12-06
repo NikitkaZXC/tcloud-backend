@@ -250,6 +250,7 @@ class UploadService:
                 "on_conflict": data.on_conflict,
                 "allow_unscannable": data.allow_unscannable,
                 "skip_scan": data.skip_scan,
+                "force_scan": data.force_scan,
                 "encrypt": encrypt,
                 "callback_url": data.callback_url,
                 "url": data.url,

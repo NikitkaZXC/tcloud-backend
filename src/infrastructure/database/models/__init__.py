@@ -4,6 +4,7 @@ from .file_part import FilePartDB
 from .folder import FolderDB
 from .grant import FolderGrantDB
 from .refresh_token import RefreshTokenDB
+from .share import ShareLinkDB
 from .storage import StorageDB
 from .user import UserDB
 
@@ -14,6 +15,7 @@ __all__ = [
     "FolderDB",
     "FolderGrantDB",
     "RefreshTokenDB",
+    "ShareLinkDB",
     "StorageDB",
     "UserDB",
 ]

@@ -18,14 +18,63 @@ from src.api.schemas import (
 from src.application.factory import get_runtime, get_service_file
 from src.application.schemas import Actor, FileSearchServiceCreate
 from src.application.services import FileService
-from src.application.services.file import file_tag, tracked
+from src.application.services.file import Piece, file_tag, tracked
 from src.config import settings
 from src.infrastructure.background import AppRuntime
+from src.infrastructure.database.models import FileDB
 from src.infrastructure.enums import MediaKind
 from src.utilities.parsers import parse_range
 
 THUMB_MAX_AGE = 24 * 3600
 DOWNLOAD_CACHE = "private, no-cache, no-transform"
+
+
+def requested_range(
+    file: FileDB, range_header: str | None, if_range: str | None
+) -> tuple[int, int, bool]:
+    if if_range is not None and if_range != file_tag(file):
+        range_header = None
+    if not range_header:
+        return 0, file.size - 1, False
+    start, end = parse_range(range_header, file.size)
+    return start, end, True
+
+
+def stream_file(
+    file_service: FileService,
+    runtime: AppRuntime,
+    file: FileDB,
+    chat_id: int,
+    media: list[Piece],
+    start: int,
+    end: int,
+    ranged: bool,
+    cache: str,
+) -> StreamingResponse:
+    document = file.kind == MediaKind.DOCUMENT
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(end - start + 1),
+        "Content-Disposition": f"{'attachment' if document else 'inline'}; filename*=UTF-8''{quote(file.name)}",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
+        "Cache-Control": cache,
+        "ETag": file_tag(file),
+    }
+    if ranged:
+        headers["Content-Range"] = f"bytes {start}-{end}/{file.size}"
+    return StreamingResponse(
+        tracked(
+            file_service.body(file, chat_id, media, start, end),
+            runtime.store,
+            file.storage_id,
+            "read",
+        ),
+        status_code=status.HTTP_206_PARTIAL_CONTENT if ranged else status.HTTP_200_OK,
+        media_type="application/octet-stream" if document else file.mime,
+        headers=headers,
+    )
+
 
 router = APIRouter(prefix="/files", tags=["Files"])
 stream_router = APIRouter(
@@ -136,35 +185,9 @@ async def download_file(
             status_code=status.HTTP_304_NOT_MODIFIED,
             headers={"ETag": tag, "Cache-Control": DOWNLOAD_CACHE},
         )
-    if if_range is not None and if_range != tag:
-        range_header = None
-    start, end = (
-        parse_range(range_header, file.size) if range_header else (0, file.size - 1)
-    )
-    document = file.kind == MediaKind.DOCUMENT
-    headers = {
-        "Accept-Ranges": "bytes",
-        "Content-Length": str(end - start + 1),
-        "Content-Disposition": f"{'attachment' if document else 'inline'}; filename*=UTF-8''{quote(file.name)}",
-        "X-Content-Type-Options": "nosniff",
-        "Content-Security-Policy": "sandbox",
-        "Cache-Control": DOWNLOAD_CACHE,
-        "ETag": tag,
-    }
-    if range_header:
-        headers["Content-Range"] = f"bytes {start}-{end}/{file.size}"
-    return StreamingResponse(
-        tracked(
-            file_service.body(file, chat_id, media, start, end),
-            runtime.store,
-            file.storage_id,
-            "read",
-        ),
-        status_code=(
-            status.HTTP_206_PARTIAL_CONTENT if range_header else status.HTTP_200_OK
-        ),
-        media_type="application/octet-stream" if document else file.mime,
-        headers=headers,
+    start, end, ranged = requested_range(file, range_header, if_range)
+    return stream_file(
+        file_service, runtime, file, chat_id, media, start, end, ranged, DOWNLOAD_CACHE
     )
 
 

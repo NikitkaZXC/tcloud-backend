@@ -104,6 +104,7 @@ class UploadServiceCreate(BaseModel):
     skip_scan: bool = False
     encrypt: bool | None = None
     callback_url: str | None = None
+    force_scan: bool = False
 
     def with_defaults(
         self, defaults: UploadSettingsServiceRead

@@ -6,7 +6,9 @@ from src.api.routes import (
     file_router,
     file_stream_router,
     folder_router,
+    public_share_router,
     settings_router,
+    share_router,
     storage_router,
     system_router,
     telegram_router,
@@ -32,3 +34,5 @@ routers.include_router(router=upload_router, dependencies=limited)
 routers.include_router(router=upload_stream_router)
 routers.include_router(router=file_router, dependencies=limited)
 routers.include_router(router=file_stream_router)
+routers.include_router(router=share_router, dependencies=limited)
+routers.include_router(router=public_share_router)

@@ -35,3 +35,7 @@ class RateLimitSettings(BaseSettings):
     PREVIEWS_CLEAR_USER: RateLimitRule = RateLimitRule(limit=3, window=3600)
     FILE_READ_USER: RateLimitRule = RateLimitRule(limit=3000, window=60)
     API_USER: RateLimitRule = RateLimitRule(limit=1200, window=60)
+    SHARE_IP: RateLimitRule = RateLimitRule(limit=600, window=60)
+    SHARE_UPLOAD_IP: RateLimitRule = RateLimitRule(limit=60, window=60)
+    SHARE_UNLOCK_IP: RateLimitRule = RateLimitRule(limit=10, window=60)
+    SHARE_UNLOCK_LINK: RateLimitRule = RateLimitRule(limit=30, window=900)
