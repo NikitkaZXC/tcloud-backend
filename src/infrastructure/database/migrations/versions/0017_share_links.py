@@ -51,10 +51,6 @@ def upgrade() -> None:
         sa.Column("can_upload", sa.Boolean, nullable=False),
         sa.Column("password_hash", sa.Text),
         sa.Column("expires_at", sa.DateTime(timezone=True)),
-        sa.Column("max_downloads", sa.Integer),
-        sa.Column(
-            "downloads", sa.Integer, server_default=sa.text("0"), nullable=False
-        ),
         sa.Column("max_file_size", sa.BigInteger),
         sa.Column("max_upload_bytes", sa.BigInteger),
         sa.Column(

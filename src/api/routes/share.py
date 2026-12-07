@@ -255,11 +255,7 @@ async def download_public_file(
             status_code=status.HTTP_304_NOT_MODIFIED,
             headers={"ETag": file_tag(file), "Cache-Control": PUBLIC_CACHE},
         )
-    if share.link.max_downloads is not None:
-        range_header = None
     start, end, ranged = requested_range(file, range_header, if_range)
-    if start == 0:
-        await share_service.count_download(share)
     return stream_file(
         file_service, runtime, file, chat_id, media, start, end, ranged, PUBLIC_CACHE
     )

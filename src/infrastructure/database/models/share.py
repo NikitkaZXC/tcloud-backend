@@ -7,7 +7,6 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
-    Integer,
     Text,
     Uuid,
     text,
@@ -52,10 +51,6 @@ class ShareLinkDB(PrimaryKeyMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     can_upload: Mapped[bool] = mapped_column(Boolean, nullable=False)
     password_hash: Mapped[str | None] = mapped_column(Text)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    max_downloads: Mapped[int | None] = mapped_column(Integer)
-    downloads: Mapped[int] = mapped_column(
-        Integer, default=0, server_default=text("0"), nullable=False
-    )
     max_file_size: Mapped[int | None] = mapped_column(BigInteger)
     max_upload_bytes: Mapped[int | None] = mapped_column(BigInteger)
     uploaded_bytes: Mapped[int] = mapped_column(

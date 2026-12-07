@@ -313,11 +313,17 @@ async def test_invalid_links_all_answer_the_same_404(world, engine, client):
         )
     revoked = await share(owner, path=path(world.storage))
     assert (await owner.delete(f"/shares/{revoked['id']}")).status_code == 204
-    exhausted = await share(owner, path=path(world.storage), max_downloads=1)
-    first = await world.anonymous.get(
-        public(exhausted["token"], f"/files/{world.files['top.txt']}/download")
+    exhausted = await share(
+        owner,
+        path=path(world.storage),
+        can_read=False,
+        can_upload=True,
+        max_upload_bytes=3,
     )
-    assert first.status_code == 200
+    first = await world.anonymous.post(
+        public(exhausted["token"], "/uploads"), params={"name": "q.txt"}, content=b"abc"
+    )
+    assert first.status_code == 202, first.text
     bodies = []
     for token in (expired, revoked["token"], exhausted["token"], "x" * 43, "nope"):
         response = await world.anonymous.get(public(token))
@@ -467,17 +473,22 @@ async def test_password_attempts_are_rate_limited(world):
     assert response.status_code == 429 and code(response) == "rate_limited"
 
 
-async def test_download_limit_is_exact_under_concurrency(world):
-    link = await share(world.owner, path=path(world.storage), max_downloads=3)
+async def test_view_links_serve_unlimited_downloads(world):
+    link = await share(world.owner, path=path(world.storage))
     target = public(link["token"], f"/files/{world.files['top.txt']}/download")
-    partial = await world.anonymous.get(target, headers={"range": "bytes=1-"})
-    assert partial.status_code == 200 and "content-range" not in partial.headers
-    assert partial.content == b"top.txt" * 3
     responses = await asyncio.gather(*(world.anonymous.get(target) for _ in range(10)))
-    statuses = sorted(response.status_code for response in responses)
-    assert statuses == [200] * 2 + [404] * 8
+    assert all(response.status_code == 200 for response in responses)
+    assert all(response.content == b"top.txt" * 3 for response in responses)
+    partial = await world.anonymous.get(target, headers={"range": "bytes=1-"})
+    assert partial.status_code == 206 and partial.content == (b"top.txt" * 3)[1:]
+    info = (await world.anonymous.get(public(link["token"]))).json()
+    assert info["can_read"] and "downloads_left" not in info
     listed = (await world.owner.get(f"/storages/{world.storage['id']}/shares")).json()
-    assert listed[0]["downloads"] == 3
+    assert "downloads" not in listed[0] and "max_downloads" not in listed[0]
+    response = await world.owner.post(
+        "/shares", json={"path": path(world.storage), "max_downloads": 1}
+    )
+    assert response.status_code == 422
 
 
 async def test_upload_limits_are_exact_under_concurrency(world):

@@ -97,9 +97,7 @@ class Share:
     @property
     def readable(self) -> bool:
         link = self.link
-        return link.can_read and (
-            link.max_downloads is None or link.downloads < link.max_downloads
-        )
+        return link.can_read
 
     @property
     def uploadable(self) -> bool:
@@ -184,7 +182,6 @@ class ShareService:
                 await hash_password(data.password) if data.password else None
             ),
             expires_at=data.expires_at,
-            max_downloads=data.max_downloads,
             max_file_size=data.max_file_size,
             max_upload_bytes=data.max_upload_bytes,
         )
@@ -341,11 +338,6 @@ class ShareService:
             can_read=share.readable,
             can_upload=share.uploadable,
             expires_at=link.expires_at,
-            downloads_left=(
-                None
-                if link.max_downloads is None
-                else max(link.max_downloads - link.downloads, 0)
-            ),
             max_file_size=min(limit, link.max_file_size or limit),
             upload_bytes_left=(
                 None
@@ -416,12 +408,6 @@ class ShareService:
         return await self._file_service.open_download(
             share.actor, file_id, if_none_match
         )
-
-    async def count_download(self, share: Share) -> None:
-        counted = await self._repo.count_download(share.link.id)
-        await self._session.commit()
-        if not counted:
-            raise ShareNotFoundError(NOT_FOUND)
 
     async def thumbnail(
         self, share: Share, file_id: UUID, if_none_match: str | None

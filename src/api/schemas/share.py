@@ -18,14 +18,12 @@ from src.utilities.formatters import FileSize, TcloudPath
 
 ShareLabel = Annotated[str, Field(min_length=1, max_length=200)]
 SharePassword = Annotated[str, Field(min_length=1, max_length=256)]
-Count = Annotated[int, Field(ge=1, le=2**31 - 1)]
 
 
 class ShareLimits(RequestBody):
     label: ShareLabel | None = None
     password: SharePassword | None = None
     expires_at: AwareDatetime | None = None
-    max_downloads: Count | None = None
     max_file_size: FileSize | None = None
     max_upload_bytes: FileSize | None = None
 

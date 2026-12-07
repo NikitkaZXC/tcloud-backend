@@ -18,7 +18,6 @@ class ShareServiceCreate(BaseModel):
     can_upload: bool = False
     password: str | None = None
     expires_at: datetime | None = None
-    max_downloads: int | None = None
     max_file_size: int | None = None
     max_upload_bytes: int | None = None
 
@@ -27,7 +26,6 @@ class ShareServiceUpdate(BaseModel):
     label: str | None = None
     password: str | None = None
     expires_at: datetime | None = None
-    max_downloads: int | None = None
     max_file_size: int | None = None
     max_upload_bytes: int | None = None
 
@@ -44,8 +42,6 @@ class ShareServiceRead(BaseModel):
     can_upload: bool
     has_password: bool
     expires_at: datetime | None
-    max_downloads: int | None
-    downloads: int
     max_file_size: int | None
     max_upload_bytes: int | None
     uploaded_bytes: int
@@ -79,8 +75,6 @@ class ShareServiceRead(BaseModel):
             can_upload=link.can_upload,
             has_password=link.password_hash is not None,
             expires_at=link.expires_at,
-            max_downloads=link.max_downloads,
-            downloads=link.downloads,
             max_file_size=link.max_file_size,
             max_upload_bytes=link.max_upload_bytes,
             uploaded_bytes=link.uploaded_bytes,
@@ -164,7 +158,6 @@ class PublicShareServiceRead(BaseModel):
     can_read: bool
     can_upload: bool
     expires_at: datetime | None
-    downloads_left: int | None
     max_file_size: int
     upload_bytes_left: int | None
     file: PublicFileServiceRead | None

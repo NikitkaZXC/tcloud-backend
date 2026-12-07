@@ -12,17 +12,17 @@ target are allowed, each with an optional `label`, and each is revoked on its ow
 
 | Method and path | What |
 |---|---|
-| `POST /api/shares` | create: `{"path": "tcloud/<storage>[/folder]"}` or `{"file_id": "<uuid>"}` (exactly one), `can_read` (default `true`), `can_upload` (default `false`), optional `label`, `password`, `expires_at` (aware ISO datetime in the future), `max_downloads`, `max_file_size`, `max_upload_bytes` → `201` with the link and **`token` and `url` (`/s/<token>`), shown only here** |
+| `POST /api/shares` | create: `{"path": "tcloud/<storage>[/folder]"}` or `{"file_id": "<uuid>"}` (exactly one), `can_read` (default `true`), `can_upload` (default `false`), optional `label`, `password`, `expires_at` (aware ISO datetime in the future), `max_file_size`, `max_upload_bytes` → `201` with the link and **`token` and `url` (`/s/<token>`), shown only here** |
 | `GET /api/shares` | links the caller created |
 | `GET /api/storages/{id}/shares?path=&file_id=` | links of a storage (owner, admin); `path` keeps the links whose target is exactly that folder (the storage path = storage links), `file_id` the links of that file |
-| `PATCH /api/shares/{id}` | change `label`, `password` (`null` removes it), `expires_at`, `max_downloads`, `max_file_size`, `max_upload_bytes`; mode and target are fixed |
+| `PATCH /api/shares/{id}` | change `label`, `password` (`null` removes it), `expires_at`, `max_file_size`, `max_upload_bytes`; mode and target are fixed |
 | `DELETE /api/shares/{id}` | revoke one link (`204`) |
 | `POST /api/shares/close` | "close": `{"path": ...}` deletes every link **and every folder grant** on that folder and below (the storage path: the whole storage), `{"file_id": ...}` deletes the links of that file. Irreversible, returns `{"links": N, "grants": M}`. Siblings and parents are untouched |
 
 `PATCH` and `DELETE` are allowed to admins, root and the storage owner (a creator who lost the right, e.g. a demoted
 admin, no longer manages the link); anyone else gets `404 share_link_not_found`. A link (management view) has `id`, `storage_id`, `kind` (`storage`/`folder`/`file`), `path`
 (current path of the target), `folder_id`, `file_id`, `label`, `can_read`, `can_upload`, `has_password`, `expires_at`,
-`max_downloads`, `downloads`, `max_file_size`, `max_upload_bytes`, `uploaded_bytes`, `created_by`, `creator_login`,
+`max_file_size`, `max_upload_bytes`, `uploaded_bytes`, `created_by`, `creator_login`,
 `created_at`, `updated_at`. The token and its hash are never returned again.
 
 ## Modes
@@ -49,9 +49,10 @@ The storage root has no `folders` row: a storage link has both ids `NULL`.
 
 Every public request looks the link up by `sha256(token)` (`UNIQUE token_hash`) in one SQL query that also requires:
 not expired (`expires_at > now()`), the creator still exists (FK `ON DELETE CASCADE` on `created_by`), is neither blocked nor
-pending, and is still admin/root or the owner of the storage. Then in code: a capability is left only while its limit is
-not exhausted (`downloads < max_downloads` for viewing, `uploaded_bytes < max_upload_bytes` for uploads); a link with no
-capability left is dead. Unknown, expired, revoked, exhausted links and links whose creator lost the right all answer the
+pending, and is still admin/root or the owner of the storage. Downloads are not limited or counted: a view link serves
+any number of downloads until it expires or is revoked. Only the upload capability can run out (`uploaded_bytes <
+max_upload_bytes`): a view + upload link then stays a view link (`can_upload: false`), an upload-only link with its quota
+used up is dead. Unknown, expired, revoked, dead links and links whose creator lost the right all answer the
 same `404 share_not_found`. Nothing is cached; a block, demotion or revoke works on the next request. Unblocking the
 creator or giving the storage back revives the link (it was never deleted).
 
@@ -63,7 +64,7 @@ sequenceDiagram
     B->>A: GET (cookie share_unlock if any)
     A->>A: rate limit SHARE_IP per IP
     A->>DB: share_links by sha256(token) + creator active + still owner/admin + not expired
-    alt no row or every capability exhausted
+    alt no row or upload-only link with its quota used up
         A-->>B: 404 share_not_found
     else password set and no valid unlock cookie
         A-->>B: 401 share_password_required
@@ -85,10 +86,10 @@ All under `/api/public/shares/{token}`, no account, rate limited per IP by `SHAR
 
 | Method and path | What |
 |---|---|
-| `GET ""` | `{"kind", "name", "can_read", "can_upload", "expires_at", "downloads_left", "max_file_size", "upload_bytes_left", "file"}`: `name` is the folder name, the file name or the storage (channel) title; `downloads_left`/`upload_bytes_left` are `null` without a limit; `can_*` are false once exhausted; `max_file_size` is the effective cap (link, root `uploads.max_file_size`, antivirus limit); `file` only for file links. No owner logins, storage ids or Telegram details |
+| `GET ""` | `{"kind", "name", "can_read", "can_upload", "expires_at", "max_file_size", "upload_bytes_left", "file"}`: `name` is the folder name, the file name or the storage (channel) title; `upload_bytes_left` is `null` without a limit; `can_upload` is false once it is used up; `max_file_size` is the effective cap (link, root `uploads.max_file_size`, antivirus limit); `file` only for file links. No owner logins, storage ids or Telegram details |
 | `POST /unlock` | `{"password"}` → `204` + cookie; `401 share_password_invalid`; `429 rate_limited` |
 | `GET /items?path=&sort_by=&sort_order=&folders_first=&lang=&limit=&cursor=` | one page of the shared folder or a subfolder; `path` is relative to the link root; same sort and cursor rules as `GET /api/folders`. Items: folders `{"type": "folder", "id", "name", "path", "size", "files", "created_at", "updated_at"}`, files `{"type": "file", "id", "name", "size", "mime", "kind", "width", "height", "duration", "encrypted", "created_at", "updated_at"}`; `path` of the page and of folders is relative |
-| `GET /files/{id}/download` | like `GET /api/files/{id}/download`: `Range`, `If-Range` (ignored with `max_downloads`, see "Downloads count"), `ETag`/`304`, media inline, everything else attachment, `nosniff` + CSP `sandbox` |
+| `GET /files/{id}/download` | like `GET /api/files/{id}/download`: `Range`, `If-Range`, `ETag`/`304`, media inline, everything else attachment, `nosniff` + CSP `sandbox` |
 | `GET /files/{id}/thumb` | like `GET /api/files/{id}/thumb` |
 | `POST /uploads?name=&path=` | raw body with `Content-Length`; `202 {"status": "accepted", "size"}` |
 
@@ -113,15 +114,6 @@ trailing or double `/`; no `.`/`..`; no `\`; no control characters, NUL included
 appended to the link folder, so it cannot leave it. Percent-encoded dots arrive decoded once by the framework; a second
 level (`%252e`) is a literal name. Upload `name` additionally may not contain `/`. A file request loads the file row and
 checks it is the link's file or lies in the link folder or below (`Share.holds`).
-
-### Downloads count
-
-A link with `max_downloads` ignores `Range` and `If-Range` and always serves the whole file with `200`, so ranged
-requests cannot fetch the file without counting (no resume or seeking on such links). Links without the limit keep
-`Range`, and there only bodies from byte 0 count (the counter is informational). The count is `UPDATE share_links SET downloads =
-downloads + 1 WHERE id = ? AND (max_downloads IS NULL OR downloads < max_downloads) RETURNING id` runs before streaming,
-so concurrent requests can never exceed the limit; a request that loses the race gets `404 share_not_found`. `304`,
-thumbnails and listings do not count. Once exhausted, the view capability is gone (also for `Range` requests).
 
 ### Uploads
 

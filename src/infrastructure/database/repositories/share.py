@@ -80,22 +80,6 @@ class ShareRepository:
         statement = listed().where(ShareLinkDB.created_by == user_id)
         return [tuple(row) for row in (await self._session.execute(statement)).all()]
 
-    async def count_download(self, link_id: UUID) -> bool:
-        return bool(
-            await self._session.scalar(
-                update(ShareLinkDB)
-                .where(
-                    ShareLinkDB.id == link_id,
-                    or_(
-                        ShareLinkDB.max_downloads.is_(None),
-                        ShareLinkDB.downloads < ShareLinkDB.max_downloads,
-                    ),
-                )
-                .values(downloads=ShareLinkDB.downloads + 1)
-                .returning(ShareLinkDB.id)
-            )
-        )
-
     async def reserve_upload(self, link_id: UUID, size: int) -> bool:
         return bool(
             await self._session.scalar(

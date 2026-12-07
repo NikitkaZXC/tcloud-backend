@@ -205,7 +205,7 @@ Links give people without an account access to a storage, folder or file (flows/
 
 - Token guessing: `secrets.token_urlsafe(32)` (256 bits), only its SHA-256 is stored (`UNIQUE token_hash`), so a DB leak
   does not give working links; the token is shown once. Plain SHA-256 is enough for a 256-bit random value (no HMAC/argon2 needed).
-- Probing: unknown, expired, revoked, exhausted and orphaned links answer the same `404 share_not_found`; all public routes
+- Probing: unknown, expired, revoked, used-up upload-only and orphaned links answer the same `404 share_not_found`; all public routes
   are limited per IP (`SHARE_IP`).
 - Stale rights: the link is checked in the DB on every request, including that its creator is active and still owner/admin/root.
   Blocking, demoting, deleting the creator, revoking the link or deleting its target take effect on the next request.
@@ -218,8 +218,8 @@ and `tcloud-frontend` (`/s/<token>`, `/api/public/shares/<token>`) are outside t
 Only admins, root and the storage owner manage links; a demoted creator loses that too.
 - Escaping the subtree: relative paths are validated segment by segment (`check_segment`) and appended to the link folder;
   file requests check the file row is the link's file or below its folder before any access check, so ids of other files,
-in any storage, answer the same `404 file_not_found` (no existence oracle). Links with `max_downloads` ignore `Range`,
-so the limit cannot be bypassed by ranged requests that skip byte 0.
+in any storage, answer the same `404 file_not_found` (no existence oracle). Downloads are not limited: a view link
+works until it expires or is revoked, so revoke links that should stop working.
 - Name disclosure in drop boxes: upload-only links cannot list, download or get thumbnails, uploads never replace
   (`keep_both`) and answer only `{status, size}`. A collision with an upload running at the same moment answers
   `409 upload_in_progress` without the path; it tells the uploader only that someone is uploading that very name right now.
