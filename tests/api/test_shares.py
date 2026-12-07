@@ -470,11 +470,12 @@ async def test_password_attempts_are_rate_limited(world):
 async def test_download_limit_is_exact_under_concurrency(world):
     link = await share(world.owner, path=path(world.storage), max_downloads=3)
     target = public(link["token"], f"/files/{world.files['top.txt']}/download")
-    partial = await world.anonymous.get(target, headers={"range": "bytes=2-"})
-    assert partial.status_code == 206
+    partial = await world.anonymous.get(target, headers={"range": "bytes=1-"})
+    assert partial.status_code == 200 and "content-range" not in partial.headers
+    assert partial.content == b"top.txt" * 3
     responses = await asyncio.gather(*(world.anonymous.get(target) for _ in range(10)))
     statuses = sorted(response.status_code for response in responses)
-    assert statuses == [200] * 3 + [404] * 7
+    assert statuses == [200] * 2 + [404] * 8
     listed = (await world.owner.get(f"/storages/{world.storage['id']}/shares")).json()
     assert listed[0]["downloads"] == 3
 
@@ -650,3 +651,40 @@ async def test_thumbnails_of_shared_photos(world):
     assert download.status_code == 200
     assert download.headers["content-disposition"].startswith("inline")
     assert download.headers["content-security-policy"] == "sandbox"
+
+
+async def test_files_of_other_storages_look_missing(world):
+    foreign = (await world.other.post("/storages", json={"name": "Foreign"})).json()
+    task = await upload(world.other, path(foreign, "x.txt"), b"x")
+    assert task["status"] == "done", task
+    token = (await share(world.owner, path=path(world.storage)))["token"]
+    for rest in ("download", "thumb"):
+        response = await world.anonymous.get(
+            public(token, f"/files/{task['file']['uuid']}/{rest}")
+        )
+        assert response.status_code == 404 and code(response) == "file_not_found"
+
+
+async def test_a_demoted_creator_cannot_manage_old_links(world, login_as):
+    storage = (await world.root.post("/storages", json={"name": "Adm"})).json()
+    link = await share(world.admin, path=path(storage))
+    response = await world.root.patch(
+        f"/users/{world.admin.user_id}", json={"role": "user"}
+    )
+    assert response.status_code == 200, response.text
+    demoted = await login_as("boss", "boss-password")
+    response = await demoted.patch(f"/shares/{link['id']}", json={"label": "x"})
+    assert response.status_code == 404 and code(response) == "share_link_not_found"
+    response = await demoted.delete(f"/shares/{link['id']}")
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "cookie", [b"share_unlock=\xb2.x", ("share_unlock=" + "9" * 5000 + ".x").encode()]
+)
+async def test_garbage_unlock_cookies_are_rejected(world, cookie):
+    link = await share(world.owner, path=path(world.storage), password="secret")
+    response = await world.anonymous.get(
+        public(link["token"]), headers={"cookie": cookie}
+    )
+    assert response.status_code == 401 and code(response) == "share_password_required"

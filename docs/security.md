@@ -211,15 +211,23 @@ Links give people without an account access to a storage, folder or file (flows/
   Blocking, demoting, deleting the creator, revoking the link or deleting its target take effect on the next request.
 - Password brute force: argon2 hash; attempts limited per IP and per link (`SHARE_UNLOCK_*`). The unlock cookie is an
   HMAC bound to the link id and the current password hash, HttpOnly, `SameSite=Strict`, `Path` = the link's API path, 1 h; changing
-  the password or deleting the link invalidates it. Tokens and passwords are never logged.
+  the password or deleting the link invalidates it; a malformed cookie (non-ASCII digits, oversized expiry) is just
+invalid. Passwords are never logged; tokens are replaced by `***` in every log line, uvicorn access log included
+(`logger.setup.redact`, a loguru patcher over `/public/shares/<token>`). The edge Nginx access logs of `tcloud-nginx`
+and `tcloud-frontend` (`/s/<token>`, `/api/public/shares/<token>`) are outside the backend and must be configured there.
+Only admins, root and the storage owner manage links; a demoted creator loses that too.
 - Escaping the subtree: relative paths are validated segment by segment (`check_segment`) and appended to the link folder;
-  file requests check the file row is the link's file or below its folder. Ids of other files answer `404 file_not_found`.
+  file requests check the file row is the link's file or below its folder before any access check, so ids of other files,
+in any storage, answer the same `404 file_not_found` (no existence oracle). Links with `max_downloads` ignore `Range`,
+so the limit cannot be bypassed by ranged requests that skip byte 0.
 - Name disclosure in drop boxes: upload-only links cannot list, download or get thumbnails, uploads never replace
   (`keep_both`) and answer only `{status, size}`. A collision with an upload running at the same moment answers
   `409 upload_in_progress` without the path; it tells the uploader only that someone is uploading that very name right now.
 - Abuse of uploads: antivirus is forced (`force_scan`, root's `uploads.antivirus=false` and admin bypasses do not apply), files above
   the ClamAV limit are refused, `max_file_size`/`max_upload_bytes` are enforced by atomic SQL, `SHARE_UPLOAD_IP`, plus the
-  creator's temp quota and Telegram send quota (the task is the creator's).
+  creator's temp quota and Telegram send quota (the task is the creator's). Residual risk: root is exempt from temp
+  quotas, so a slow upload through a root-created link without `max_upload_bytes` holds its declared size in the disk
+  budget while it trickles; set `max_upload_bytes`/`max_file_size` on drop boxes and a body timeout on the edge.
 - Leaking via Referer, caches and search engines: `Referrer-Policy: no-referrer`, `X-Robots-Tag: noindex, nofollow`,
   `Cache-Control: no-store` for JSON and `private, no-cache` for bodies. Downloads keep the sandboxed rules ("Downloads").
 - Responses never contain owner logins, storage ids or Telegram details. The token is in the page URL `/s/<token>`, so

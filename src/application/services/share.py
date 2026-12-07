@@ -55,7 +55,6 @@ from src.infrastructure.database.repositories import (
     ShareRepository,
     UserRepository,
 )
-from src.infrastructure.enums import Permission
 from src.infrastructure.security import hash_password, hash_secret, verify_password
 from src.utilities.parsers import (
     InvalidPathError,
@@ -234,11 +233,7 @@ class ShareService:
 
     async def _managed(self, actor: Actor, link_id: UUID) -> ShareLinkDB:
         link = await self._repo.get_by_id(link_id)
-        if not link or not (
-            actor.is_admin
-            or link.storage_id in actor.owned
-            or link.created_by == actor.user_id
-        ):
+        if not link or not (actor.is_admin or link.storage_id in actor.owned):
             raise ShareLinkNotFoundError("share link not found")
         return link
 
@@ -301,7 +296,9 @@ class ShareService:
     @staticmethod
     def _unlocked(link: ShareLinkDB, unlock: str | None) -> bool:
         expires, _, signature = (unlock or "").partition(".")
-        if not expires.isdigit() or int(expires) < time.time():
+        if not (expires.isascii() and expires.isdigit() and len(expires) <= 12):
+            return False
+        if int(expires) < time.time():
             return False
         return hmac.compare_digest(signature, unlock_signature(link, int(expires)))
 
@@ -408,8 +405,8 @@ class ShareService:
 
     async def _file(self, share: Share, file_id: UUID) -> None:
         self._require_read(share)
-        file, _ = await self._file_service.get_db(share.actor, file_id, Permission.READ)
-        if not share.holds(file):
+        found = await self._files.get_with_chat(file_id)
+        if not found or not share.holds(found[0]):
             raise StoredFileNotFoundError("file not found")
 
     async def open_download(

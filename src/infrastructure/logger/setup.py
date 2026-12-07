@@ -1,9 +1,16 @@
 import logging
+import re
 import sys
 
 from loguru import logger
 
 from src.config import settings
+
+SHARE_TOKEN = re.compile(r"(/public/shares/)[^/?#\s\"']+")
+
+
+def redact(record: dict) -> None:
+    record["message"] = SHARE_TOKEN.sub(r"\1***", record["message"])
 
 
 class InterceptHandler(logging.Handler):
@@ -17,6 +24,7 @@ class InterceptHandler(logging.Handler):
 
 def setup_logging() -> None:
     logger.remove()
+    logger.configure(patcher=redact)
     logger.add(sys.stderr, level=settings.logging.LEVEL, diagnose=False)
     logging.basicConfig(handlers=[InterceptHandler()], level=0, force=True)
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "telethon"):

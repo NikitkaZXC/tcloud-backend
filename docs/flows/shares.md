@@ -19,8 +19,8 @@ target are allowed, each with an optional `label`, and each is revoked on its ow
 | `DELETE /api/shares/{id}` | revoke one link (`204`) |
 | `POST /api/shares/close` | "close": `{"path": ...}` deletes every link **and every folder grant** on that folder and below (the storage path: the whole storage), `{"file_id": ...}` deletes the links of that file. Irreversible, returns `{"links": N, "grants": M}`. Siblings and parents are untouched |
 
-`PATCH` and `DELETE` are allowed to admins, the storage owner and the link's creator; anyone else gets
-`404 share_link_not_found`. A link (management view) has `id`, `storage_id`, `kind` (`storage`/`folder`/`file`), `path`
+`PATCH` and `DELETE` are allowed to admins, root and the storage owner (a creator who lost the right, e.g. a demoted
+admin, no longer manages the link); anyone else gets `404 share_link_not_found`. A link (management view) has `id`, `storage_id`, `kind` (`storage`/`folder`/`file`), `path`
 (current path of the target), `folder_id`, `file_id`, `label`, `can_read`, `can_upload`, `has_password`, `expires_at`,
 `max_downloads`, `downloads`, `max_file_size`, `max_upload_bytes`, `uploaded_bytes`, `created_by`, `creator_login`,
 `created_at`, `updated_at`. The token and its hash are never returned again.
@@ -88,14 +88,14 @@ All under `/api/public/shares/{token}`, no account, rate limited per IP by `SHAR
 | `GET ""` | `{"kind", "name", "can_read", "can_upload", "expires_at", "downloads_left", "max_file_size", "upload_bytes_left", "file"}`: `name` is the folder name, the file name or the storage (channel) title; `downloads_left`/`upload_bytes_left` are `null` without a limit; `can_*` are false once exhausted; `max_file_size` is the effective cap (link, root `uploads.max_file_size`, antivirus limit); `file` only for file links. No owner logins, storage ids or Telegram details |
 | `POST /unlock` | `{"password"}` → `204` + cookie; `401 share_password_invalid`; `429 rate_limited` |
 | `GET /items?path=&sort_by=&sort_order=&folders_first=&lang=&limit=&cursor=` | one page of the shared folder or a subfolder; `path` is relative to the link root; same sort and cursor rules as `GET /api/folders`. Items: folders `{"type": "folder", "id", "name", "path", "size", "files", "created_at", "updated_at"}`, files `{"type": "file", "id", "name", "size", "mime", "kind", "width", "height", "duration", "encrypted", "created_at", "updated_at"}`; `path` of the page and of folders is relative |
-| `GET /files/{id}/download` | like `GET /api/files/{id}/download`: `Range`, `If-Range`, `ETag`/`304`, media inline, everything else attachment, `nosniff` + CSP `sandbox` |
+| `GET /files/{id}/download` | like `GET /api/files/{id}/download`: `Range`, `If-Range` (ignored with `max_downloads`, see "Downloads count"), `ETag`/`304`, media inline, everything else attachment, `nosniff` + CSP `sandbox` |
 | `GET /files/{id}/thumb` | like `GET /api/files/{id}/thumb` |
 | `POST /uploads?name=&path=` | raw body with `Content-Length`; `202 {"status": "accepted", "size"}` |
 
 Errors: `404 share_not_found` (above), `401 share_password_required` / `share_password_invalid`, `403 share_forbidden`
 (the mode does not allow it: listing or download on an upload-only link, upload on a view link, listing a file link, `path`
 on an upload-only upload), `404 file_not_found` for a file outside the link (a sibling of a file link, anything outside
-the folder), `404 folder_not_found`, `422 invalid_path`, `413 too_large` (over `max_file_size`), `413 share_quota_exceeded`
+the folder, a file of another storage, even one the creator cannot read), `404 folder_not_found`, `422 invalid_path`, `413 too_large` (over `max_file_size`), `413 share_quota_exceeded`
 (over `max_upload_bytes`), `411 length_required`, plus the usual upload errors.
 
 ### Unlock credential
@@ -116,10 +116,12 @@ checks it is the link's file or lies in the link folder or below (`Share.holds`)
 
 ### Downloads count
 
-Only a body served from byte 0 counts (no `Range`, or a `Range` starting at 0): `UPDATE share_links SET downloads =
+A link with `max_downloads` ignores `Range` and `If-Range` and always serves the whole file with `200`, so ranged
+requests cannot fetch the file without counting (no resume or seeking on such links). Links without the limit keep
+`Range`, and there only bodies from byte 0 count (the counter is informational). The count is `UPDATE share_links SET downloads =
 downloads + 1 WHERE id = ? AND (max_downloads IS NULL OR downloads < max_downloads) RETURNING id` runs before streaming,
 so concurrent requests can never exceed the limit; a request that loses the race gets `404 share_not_found`. `304`,
-thumbnails and listings do not count. Once exhausted, the view capability is gone (also for later `Range` requests).
+thumbnails and listings do not count. Once exhausted, the view capability is gone (also for `Range` requests).
 
 ### Uploads
 
