@@ -6,9 +6,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.application.exception import (
     ForbiddenError,
-    LoginTakenError,
-    RegistrationClosedError,
-    RegistrationThrottledError,
     UserExistsError,
     UserNotFoundError,
     UserNotPendingError,
@@ -132,38 +129,19 @@ class UserService:
         if not fresh:
             raise PowReusedError("challenge was already used, get a new one")
 
-    async def _taken_answers(self, record: bool) -> None:
-        rule = settings.rate_limit.REGISTER_TAKEN
-        if not settings.rate_limit.ENABLED:
-            return
-        try:
-            count, retry_after = await self._runtime.rate_limits.hit(
-                "register_taken", rule.limit, rule.window, record
-            )
-        except Exception:
-            logger.exception("Registration taken-login cap is not checked")
-            return
-        if not record and count > rule.limit:
-            raise RegistrationThrottledError(
-                "registration is paused, try later", retry_after=max(retry_after, 1)
-            )
-
-    async def _taken(self, login: str) -> LoginTakenError:
-        await self._taken_answers(True)
-        return LoginTakenError(f"login {login} is taken")
-
     async def register(self, login: str, password: str) -> None:
-        await self._taken_answers(False)
-        if await self._repo.count_pending() >= settings.app.MAX_PENDING_USERS:
-            raise RegistrationClosedError(
-                "too many registrations wait for approval, try later"
-            )
+        full = await self._repo.count_pending() >= settings.app.MAX_PENDING_USERS
         password_hash = await hash_password(password)
-        if (
-            login.lower() == settings.root.LOGIN.lower()
-            or await self._repo.get_by_login(login)
-        ):
-            raise await self._taken(login)
+        taken = login.lower() == settings.root.LOGIN.lower() or bool(
+            await self._repo.get_by_login(login)
+        )
+        if full or taken:
+            await self._session.rollback()
+            logger.info(
+                "Registration not created: {}",
+                "pending cap reached" if full else "login taken",
+            )
+            return
         try:
             user = await self._repo.create(
                 login, password_hash, UserRole.USER, pending=True
@@ -171,7 +149,8 @@ class UserService:
             await self._session.commit()
         except IntegrityError:
             await self._session.rollback()
-            raise await self._taken(login) from None
+            logger.info("Registration not created: login taken")
+            return
         logger.info("User {} registered and waits for approval", user.id)
 
     async def approve(self, actor: Actor, user_id: UUID) -> UserServiceRead:

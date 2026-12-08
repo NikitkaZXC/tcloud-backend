@@ -83,21 +83,3 @@ class UserNotPendingError(TCloudError):
     """Raised when approving a user who is not waiting for approval."""
 
     code = "user_not_pending"
-
-
-class LoginTakenError(TCloudError):
-    """Raised when a registration login is already taken, ignoring case."""
-
-    code = "login_taken"
-
-
-class RegistrationClosedError(TCloudError):
-    """Raised when too many registered users are waiting for approval."""
-
-    code = "registration_closed"
-
-
-class RegistrationThrottledError(TCloudError):
-    """Raised when too many registrations hit taken logins system-wide."""
-
-    code = "registration_throttled"
