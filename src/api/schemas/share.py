@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_val
 from src.api.schemas.base import RequestBody
 from src.api.schemas.folder import LIST_LIMIT_MAX
 from src.application.schemas import (
+    AccessEntryServiceRead,
     PublicListingServiceRead,
     PublicShareServiceRead,
     ShareCloseServiceRead,
@@ -61,6 +62,10 @@ class ShareClose(ShareTarget):
 
 class ShareUnlock(RequestBody):
     password: SharePassword
+
+
+class AccessEntryResponse(AccessEntryServiceRead):
+    pass
 
 
 class ShareResponse(ShareServiceRead):

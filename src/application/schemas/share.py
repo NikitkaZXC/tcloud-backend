@@ -8,6 +8,13 @@ from src.infrastructure.database.models import FileDB, ShareLinkDB
 from src.utilities.parsers import join_path
 
 ShareKind = Literal["storage", "folder", "file"]
+AccessMark = Literal["self", "inside"]
+AccessRelation = Literal["self", "inside", "above"]
+
+
+class AccessServiceRead(BaseModel):
+    people: AccessMark | None
+    links: AccessMark | None
 
 
 class ShareServiceCreate(BaseModel):
@@ -83,6 +90,28 @@ class ShareServiceRead(BaseModel):
             created_at=link.created_at,
             updated_at=link.updated_at,
         )
+
+
+class AccessUserServiceRead(BaseModel):
+    id: UUID
+    login: str
+
+
+class AccessEntryServiceRead(BaseModel):
+    kind: Literal["user", "link"]
+    id: UUID
+    type: ShareKind
+    path: str
+    relative: str
+    folder_id: UUID | None
+    file_id: UUID | None
+    relation: AccessRelation
+    recursive: bool
+    can_read: bool
+    can_upload: bool
+    can_delete: bool
+    user: AccessUserServiceRead | None
+    link: ShareServiceRead | None
 
 
 class ShareCreatedServiceRead(ShareServiceRead):

@@ -26,6 +26,8 @@ from src.application.exception import (
     UploadInProgressError,
 )
 from src.application.schemas import (
+    AccessEntryServiceRead,
+    AccessUserServiceRead,
     Actor,
     FolderEntryServiceRead,
     FolderListingServiceCreate,
@@ -41,6 +43,7 @@ from src.application.schemas import (
     ShareUploadServiceRead,
     UploadServiceCreate,
 )
+from src.application.services.exposure import relation
 from src.application.services.file import FileService, Piece
 from src.application.services.folder import FolderService
 from src.application.services.storage import StorageService, root_settings
@@ -222,6 +225,72 @@ class ShareService:
             and (file_id is None or link.file_id == file_id)
         ]
 
+    async def access(
+        self, actor: Actor, storage_id: UUID, path: str | None
+    ) -> list[AccessEntryServiceRead]:
+        self._storages.check_owner(actor, storage_id)
+        await self._storages.get_db(storage_id)
+        folder = ""
+        if path is not None:
+            target, folder = split_folder(path)
+            if target != storage_id:
+                raise StorageMismatchError("the path must be inside this storage")
+        entries = []
+        for grant, login in await self._grants.get_by_storage(storage_id):
+            found = relation(grant.path, None, grant.recursive, folder)
+            if found:
+                entries.append(
+                    AccessEntryServiceRead(
+                        kind="user",
+                        id=grant.id,
+                        type="folder" if grant.path else "storage",
+                        path=join_path(storage_id, grant.path),
+                        relative=grant.path,
+                        folder_id=None,
+                        file_id=None,
+                        relation=found,
+                        recursive=grant.recursive,
+                        can_read=grant.can_read,
+                        can_upload=grant.can_upload,
+                        can_delete=grant.can_delete,
+                        user=AccessUserServiceRead(id=grant.user_id, login=login),
+                        link=None,
+                    )
+                )
+        for row in await self._repo.get_by_storage(storage_id, only_active=True):
+            link, link_folder, file_folder, file_name, _ = row
+            found = relation(
+                file_folder if link.file_id else link_folder or "",
+                link.file_id,
+                True,
+                folder,
+            )
+            if found:
+                read = ShareServiceRead.from_row(*row)
+                entries.append(
+                    AccessEntryServiceRead(
+                        kind="link",
+                        id=link.id,
+                        type=read.kind,
+                        path=read.path,
+                        relative=(
+                            below(file_folder, file_name)
+                            if link.file_id
+                            else link_folder or ""
+                        ),
+                        folder_id=link.folder_id,
+                        file_id=link.file_id,
+                        relation=found,
+                        recursive=link.file_id is None,
+                        can_read=link.can_read,
+                        can_upload=link.can_upload,
+                        can_delete=False,
+                        user=None,
+                        link=read,
+                    )
+                )
+        return sorted(entries, key=lambda entry: (entry.relative, entry.kind))
+
     async def my_links(self, actor: Actor) -> list[ShareServiceRead]:
         return [
             ShareServiceRead.from_row(*row)
@@ -363,6 +432,7 @@ class ShareService:
             share.actor,
             join_path(share.link.storage_id, below(share.folder, rest)),
             params,
+            marks=False,
         )
         return PublicListingServiceRead(
             path=rest,

@@ -26,6 +26,7 @@ from .folder import (
 )
 from .settings import SettingsResponse, SettingsUpdate
 from .share import (
+    AccessEntryResponse,
     PublicListingResponse,
     PublicListParams,
     PublicShareResponse,
@@ -147,6 +148,7 @@ __all__ = [
     "UserUpdate",
     "PublicListingResponse",
     "PublicListParams",
+    "AccessEntryResponse",
     "PublicShareResponse",
     "PublicUploadParams",
     "ShareClose",

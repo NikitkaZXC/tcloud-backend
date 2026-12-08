@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
+from src.application.schemas.share import AccessServiceRead
 from src.infrastructure.database.models import StorageDB
 from src.infrastructure.integrations import ChannelInfo
 from src.utilities.parsers import join_path
@@ -27,6 +28,7 @@ class StorageServiceRead(BaseModel):
     total_size: int | None = None
     preview_count: int
     preview_bytes: int
+    access: AccessServiceRead | None = None
 
     @classmethod
     def from_db(
