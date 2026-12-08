@@ -12,6 +12,8 @@ erDiagram
     users ||--o{ folder_grants : "user_id, CASCADE"
     users |o--o{ storages : "owner_id, SET NULL"
     storages ||--o{ folder_grants : "storage_id, CASCADE"
+    storages ||--o{ grant_invitations : "storage_id, CASCADE"
+    users |o--o{ grant_invitations : "user_id, invited_by, CASCADE"
     storages ||--o{ folders : "storage_id, CASCADE"
     storages ||--o{ files : "storage_id, CASCADE"
     files ||--o{ file_parts : "file_id, CASCADE"
@@ -64,6 +66,21 @@ erDiagram
         bool can_read
         bool can_upload
         bool can_delete
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    grant_invitations {
+        uuid id PK
+        uuid storage_id FK
+        text path "empty = whole storage"
+        text login "lowercased, as typed"
+        uuid user_id FK "only for an active user"
+        uuid invited_by FK
+        bool recursive
+        bool can_read
+        bool can_upload
+        bool can_delete
+        timestamptz expires_at
         timestamptz created_at
         timestamptz updated_at
     }
@@ -138,6 +155,7 @@ does not exist yet and survives its deletion, and files and folders are linked b
 | `refresh_tokens` | `user_id`, HMAC `token_hash`, `access_jti`, user agent, IP, `signed_in_at`, `expires_at`, `revoked` | `UNIQUE(token_hash)`: lookup on refresh; `user_id`: a user's sessions, revoking all of them |
 | `api_keys` | `user_id`, `name`, HMAC `key_hash`, `last_used_at` | `UNIQUE(key_hash)`: `X-API-Key` check; `user_id`: key list |
 | `folder_grants` | `user_id`, `storage_id`, `path` (folder without the root, `''` is the whole storage), `recursive`, `can_read`, `can_upload`, `can_delete` | `UNIQUE(user_id, storage_id, path)`: one grant per folder, and the user's grants on every request; `storage_id`: cascade delete with the storage and the owner's grant list `GET /api/storages/{id}/grants` |
+| `grant_invitations` | `storage_id`, `path`, `login` (lowercased, as typed by the inviter), `user_id` (only when the login belonged to an active `user` at invite time), `invited_by`, `recursive`, `can_read`, `can_upload`, `can_delete`, `expires_at`, dates | `UNIQUE(storage_id, path, login)`: the upsert of a repeated invitation and the owner's list by storage; `ix_grant_invitations_user_id`: the invitee's list; `ix_grant_invitations_invited_by`: cascade delete with the inviter; all FKs `ON DELETE CASCADE` |
 | `files` | path (`folder_path` + `name`), size, MIME, type (`photo/video/audio/animation/document`), `sent_as`, dimensions, duration, `sha256`, `tg_message_id`, `encryption_header` (encryption header, `NULL` means the file is plaintext; security.md), `thumbnail` (our preview of an encrypted file, encrypted with its key; `NULL` for plaintext files, types without previews, generation errors and encrypted files uploaded before `0009` until `POST /api/files/previews/backfill` fills them; the column is `deferred`, listings do not read it; storage stats use `octet_length(thumbnail)`, which for a TOAST value is the size from the pointer without reading TOAST, so a separate size column is not needed) | `UNIQUE(storage_id, folder_path, name)`: one file per path; `(storage_id, folder_path text_pattern_ops)`: listing, folder sizes and subtree delete; `UNIQUE(storage_id, tg_message_id)`; `sha256`; search (flows/folders-and-files.md, "Search"): GIN `pg_trgm` on `lower(name)` for name substrings, `name` for name sort (listings), `name COLLATE tcloud_ru` / `name COLLATE tcloud_en` for search name sort in the interface language, `kind`, `mime` (and format grouping), `size`, `updated_at` for filters and sorts, `created_at` for the activity map window, partial `storage_id WHERE encryption_header IS NOT NULL` for the `encrypted` filter; partial `(kind, id) WHERE encryption_header IS NOT NULL AND thumbnail IS NULL` for preview backfill; partial `id WHERE thumbnail IS NOT NULL` for clearing all previews in batches (`DELETE /api/files/previews`); folder listing keyset indexes (`0013`): `(storage_id, folder_path, name COLLATE tcloud_ru|en, id)`, `(storage_id, folder_path, type COLLATE …, name COLLATE …, id)` (type is `coalesce(nullif(lower(substring(name, '\.([^.]*)$')), ''), kind)`), `(storage_id, folder_path, size|updated_at|created_at, id)` for `GET /api/folders` by each sort |
 | `file_parts` | parts of a file that did not fit into one Telegram message (flows/uploads.md, "Big files in parts"): `index` (0…), `tg_message_id`, `offset` and `size`, the part's place in the stored stream (ciphertext for encrypted files, the file itself for plaintext ones). Rows exist **only** for multi-part files; part 0 is the same `files.tg_message_id`; `files.size`/`sha256` describe the whole plaintext file, stats still count only `files` | `PRIMARY KEY(file_id, index)`: a file's parts in order (download, archive, delete); `ix_file_parts_message (tg_message_id)`: a Telegram message deletion event finds the file by any part (joined on `files.storage_id`; message ids are unique only within a channel, so there is no unique index on `tg_message_id`); `file_id` `ON DELETE CASCADE` |
 
@@ -177,6 +195,7 @@ Upload tasks are not stored in the DB: the queue is RabbitMQ, status and progres
 | `0015` | `file_parts` and `ix_file_parts_message`: files bigger than one Telegram message |
 | `0016` | `users.pending`, `ix_users_pending`; `UNIQUE(login)` replaced by `ux_users_login_lower` (the upgrade stops with the list of clashing logins if two users differ only by case: rename or delete one and rerun); `storages.owner_id` + `ix_storages_owner_id` |
 | `0017` | `share_links` with its indexes and checks (flows/shares.md) |
+| `0018` | `grant_invitations` (flows/storages.md "Invitations") |
 
 New revision: `uv run alembic revision --autogenerate -m "..."`. Existing files are never edited.
 `tests/integration/test_migrations.py` checks that the models match the migrations and that everything downgrades to `base` and back.

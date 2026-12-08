@@ -158,7 +158,7 @@ storages the caller manages.
 
 ### Access panel
 
-`GET /api/storages/{id}/access?path=tcloud/<storage>[/folder]` (without `path`: the storage root) → a flat list sorted by
+`GET /api/storages/{id}/access?path=tcloud/<storage>[/folder]` (without `path`: the storage root) → a flat list of grants (`kind: "user"`), active links (`"link"`) and open invitations (`"invitation"`, with `invitation: {id, login, expires_at}`, `user: null`, revoke with `DELETE /api/storages/{id}/invitations/{entry.id}`; flows/storages.md "Invitations"), sorted by
 `relative`, then `kind`:
 
 ```json

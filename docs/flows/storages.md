@@ -63,11 +63,39 @@ them. Admin and root keep full access to every storage.
 | Request | What |
 |---|---|
 | `GET /api/storages/{id}/grants` | all grants in the storage: grant fields + `user_id`, `login` |
-| `PUT /api/storages/{id}/grants` `{"login", "path", "recursive", "can_read", "can_upload", "can_delete"}` | create or replace the grant of that user on that folder → `200` grant with `user_id`, `login`; `path` must be inside this storage (`422 storage_mismatch`); the target is found by login ignoring case and must be an active `user` (unknown, pending, blocked, admin and root logins all → `404 user_not_found`); oneself → `403 forbidden` |
+| `PUT /api/storages/{id}/grants` `{"login", "path", "recursive", "can_read", "can_upload", "can_delete"}` | **invite** a login to a folder ("Invitations" below) → always `202` `{"status": "invited", "id", "storage_id", "folder", "path", "login", "recursive", "can_read", "can_upload", "can_delete", "expires_at", "inviter_login": null}`, the same body whether the login exists or not; `path` must be inside this storage (`422 storage_mismatch`); oneself → `403 forbidden`; `INVITE_USER` (20 per hour per inviter) → `429 rate_limited` |
+| `PATCH /api/storages/{id}/grants/{grant_id}` `{"recursive"?, "can_read"?, "can_upload"?, "can_delete"?}` | change the rights of an accepted grant → `200` grant with `user_id`, `login` (`404 grant_not_found` for a grant of another storage) |
 | `DELETE /api/storages/{id}/grants/{grant_id}` | revoke a grant of this storage → `204` (`404 grant_not_found` for a grant of another storage) |
+| `GET /api/storages/{id}/invitations` | open (not expired) invitations of the storage, the same shape as the `PUT` answer, sorted by folder and login |
+| `DELETE /api/storages/{id}/invitations/{invitation_id}` | withdraw an invitation → `204` (`404 invitation_not_found`) |
 
 Not owner and not admin → `403 forbidden` (also for unknown storages); admin on an unknown storage → `404 storage_not_found`.
-Admins can use these routes too, with the same target rules; the user-scoped `/api/users/{id}/grants` stay admin-only.
+Admins can use these routes too, with the same invitation rules; admins and root grant directly by user id through the
+admin-only `/api/users/{id}/grants` (they already see the user list).
+
+### Invitations
+
+Granting by login must not tell the owner whether a login exists, so the per-login path creates an invitation instead
+of a grant (`GrantService.invite`, table `grant_invitations`, migration `0018`):
+
+- Every `PUT` does the same work (login lookup + one upsert keyed by storage, folder and lowercased login) and answers
+  the same `202` body for an active user, an unknown login, a pending, blocked, admin or root login. The row always
+  stores the login as typed (lowercased); `user_id` is set only for an active `user`, so only such a user ever sees it.
+  The owner's list (`GET …/invitations`) and the access panel show every invitation by that login, so an invitation to
+  a login that does not exist looks exactly like a real one and simply never gets accepted.
+- A repeated `PUT` for the same login and folder updates the invitation (rights, inviter, a fresh expiry). It expires
+  after `APP_INVITATION_DAYS` (30); expired rows are ignored everywhere and replaced by the next invitation.
+- A login that registers later does not inherit invitations made before it existed.
+- The invitee: `GET /api/invitations` → their open invitations (same shape plus `inviter_login`);
+  `POST /api/invitations/{id}/accept` → `200` the new grant (an existing grant on that folder is replaced), the invitation
+  is deleted; `DELETE /api/invitations/{id}` declines (`204`). Anything else, including other people's ids and expired
+  ones → `404 invitation_not_found`. Accepting re-checks that the inviter is still active and still manages the storage
+  (owner, admin or root), otherwise the invitation is dropped and the answer is `404`.
+- Changing rights later goes by grant id (`PATCH …/grants/{grant_id}`): by then the owner knows the user from the
+  accepted grant.
+- Folder marks (`access.people`) count accepted grants only; the access panel (`GET /api/storages/{id}/access`) lists
+  open invitations as `kind: "invitation"` with `invitation: {id, login, expires_at}` and `user: null`.
+- Registration (`POST /api/auth/register`) is a separate existence channel (flows/users.md "Registration").
 A grant gives only read/upload/delete inside that storage, never roles or user management. Deleting the storage or the user
 deletes the grants (cascade).
 
