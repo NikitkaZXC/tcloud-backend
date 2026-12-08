@@ -268,22 +268,24 @@ class UploadService:
             )
             await self._store.create(task)
             return task, False
-        await self._check_send(actor)
+        await self._check_send(actor, data.force_scan)
         if not await self._store.lock_path(path, task["id"]):
             raise UploadInProgressError(f"{path} is already being uploaded")
         return task, True
 
     @staticmethod
-    def _send_rules(actor: Actor) -> tuple:
-        if actor.role == UserRole.ROOT or not settings.rate_limit.ENABLED:
+    def _send_rules(actor: Actor, public: bool = False) -> tuple:
+        if (
+            actor.role == UserRole.ROOT and not public
+        ) or not settings.rate_limit.ENABLED:
             return ()
         return (
             ("telegram_send_minute", settings.rate_limit.TELEGRAM_SEND_MINUTE_USER),
             ("telegram_send_day", settings.rate_limit.TELEGRAM_SEND_DAY_USER),
         )
 
-    async def _check_send(self, actor: Actor) -> None:
-        for scope, rule in self._send_rules(actor):
+    async def _check_send(self, actor: Actor, public: bool = False) -> None:
+        for scope, rule in self._send_rules(actor, public):
             count, retry_after = await self._runtime.rate_limits.hit(
                 f"{scope}:user:{actor.user_id}", rule.limit, rule.window, False
             )
@@ -295,8 +297,8 @@ class UploadService:
                     window=rule.window,
                 )
 
-    async def _record_send(self, actor: Actor) -> None:
-        for scope, rule in self._send_rules(actor):
+    async def _record_send(self, actor: Actor, public: bool = False) -> None:
+        for scope, rule in self._send_rules(actor, public):
             try:
                 await self._runtime.rate_limits.hit(
                     f"{scope}:user:{actor.user_id}", rule.limit, rule.window
@@ -323,7 +325,7 @@ class UploadService:
         except BaseException:
             await self._drop_upload(task)
             raise
-        await self._record_send(actor)
+        await self._record_send(actor, task["params"].get("force_scan", False))
         return await self._tasks.get(task["id"], actor)
 
     async def upload(

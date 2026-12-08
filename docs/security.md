@@ -41,7 +41,10 @@
   API keys already issued keep working, an API restart does not lift the lock. That is why **in prod `ROOT_LOGIN` must be a non-obvious login,
   not `root`/`admin`**: anyone who knows the login can lock root again every 15 min with five attempts. To lift it earlier:
   change `ROOT_LOGIN` in `.env` and restart the API (root is renamed, the login is synced at startup) or run
-  `UPDATE users SET locked_until = NULL WHERE role = 'root'`.
+  `UPDATE users SET locked_until = NULL WHERE role = 'root'`. The API logs a `WARNING` at every start while `ROOT_LOGIN` is `root`
+  or `admin` (any case). The failure counter is incremented atomically (`UPDATE … RETURNING`,
+  `UserRepository.add_failed_login`), so parallel wrong passwords all count. Rotating `ROOT_PASSWORD` revokes root's
+  sessions and deletes root's API keys, like any other password change.
 - The lockout does not reveal which logins exist: wrong passwords for an unknown login are counted in Redis
   (`rate_limit:signin_fail:{sha256(lower(login))}`, redis.md) and lock the same way after `JWT_MAX_FAILED_LOGINS`
   (`429 account_locked` with `retry_after`), and a locked sign-in still runs argon2 (against a dummy hash), so locked and
@@ -85,6 +88,7 @@
 | `UPLOAD_BATCH_USER` | 30 / 60 s | user | `POST /api/uploads/batch` |
 | `TELEGRAM_SEND_MINUTE_USER` | 30 / 60 s | user (except root) | tasks that send to Telegram: checked at creation, recorded when queued, `429 send_quota_exceeded` (flows/uploads.md, "Telegram send quota") |
 | `TELEGRAM_SEND_DAY_USER` | 2000 / 86400 s | user (except root) | the same, per day |
+| `TELEGRAM_WRITE_USER` | 60 / 600 s | user (except root, like the send quota) | one shared budget for every other Telegram write a user triggers: `PATCH /api/storages/{id}` (title/about), `PUT`/`DELETE /api/storages/{id}/photo`, `DELETE /api/storages/{id}` (channel delete), `DELETE /api/files/{id}`, `DELETE /api/folders` (`rate_limit_telegram_write`) |
 | `STORAGE_CREATE_USER` | 5 / 3600 s | user | `POST /api/storages` (each one is a new Telegram channel; Telegram bans frequent channel creation) |
 | `ARCHIVE_USER` | 30 / 3600 s | user | `POST /api/folders/archive`, `/folders/archive/selection` |
 | `PREVIEWS_BACKFILL_USER` | 3 / 3600 s | user | `POST /api/files/previews/backfill` |
@@ -93,8 +97,25 @@
 | `SHARE_IP` | 600 / 60 s | IP | every `/api/public/shares/{token}/*` route |
 | `SHARE_UPLOAD_IP` | 60 / 60 s | IP | `POST /api/public/shares/{token}/uploads`, on top of `SHARE_IP` |
 | `SHARE_UNLOCK_IP` | 10 / 60 s | IP | `POST /api/public/shares/{token}/unlock` (every attempt counts) |
-| `SHARE_UNLOCK_LINK` | 30 / 900 s | link (`sha256(token)`) | the same, per link from all IPs |
 | `API_USER` | 1200 / 60 s | user | every other signed-in endpoint (routers users, telegram, settings, storages, folders, uploads/tasks, files; `GET /api/account`; `/auth/logout/all`, `/auth/sessions*`, `/auth/password`), on top of their own rules |
+
+Wrong share-link passwords also back off exponentially (`RateLimiter.wait`/`back_off`, `RateLimitStore.backoff`): per IP
+and per link (`sha256(token)`) a failure counter lives 1 h; after `RATE_LIMIT_SHARE_UNLOCK_FREE` (5) free failures each
+further one locks the next attempt for `2^(n-5)` s, capped at `SHARE_UNLOCK_LINK_MAX_DELAY` (60 s) per link and
+`SHARE_UNLOCK_IP_MAX_DELAY` (3600 s) per IP. A locked attempt answers `429 rate_limited` with `retry_after` before the
+password is checked. The per-link cap is short on purpose: a stranger with the token can slow real visitors by at most
+a minute instead of locking the link (the old fixed per-link window), while guessing stays at about one try per minute
+per link plus the per-IP limits; passwords of new links need at least 8 characters.
+
+Public downloads and thumbnails hold one of `RATE_LIMIT_SHARE_LINK_STREAMS` (4) slots per link while they talk to Telegram
+and stream (Redis zset `share_streams:{link}`, members refreshed every second and expiring after 5 s, so a dead process
+frees its slots): more at once answer `429 rate_limited` (`retry_after` 5). All public uploads count against the
+creator's Telegram send quota, also when the creator is root (`UploadService._send_rules(public=True)`), so an
+anonymous drop box cannot spend the account's send budget unchecked.
+
+Argon2 (sign-in, registration, password changes, share unlock) runs on its own bounded pool
+(`security/hashing._pool`, half the CPUs, at least 2 threads), so a flood of sign-ins from many `/64`s queues there
+instead of starving the default thread pool used by Pillow probing and other `to_thread` work.
 
 The client IP is `request.client.host`; IP limits key IPv6 clients by their `/64` network (one end site usually owns a
 whole `/64`, so per-address keys would be free to rotate) and IPv4-mapped IPv6 (`::ffff:a.b.c.d`) as the IPv4 address
@@ -222,7 +243,9 @@ Links give people without an account access to a storage, folder or file (flows/
   are limited per IP (`SHARE_IP`).
 - Stale rights: the link is checked in the DB on every request, including that its creator is active and still owner/admin/root.
   Blocking, demoting, deleting the creator, revoking the link or deleting its target take effect on the next request.
-- Password brute force: argon2 hash; attempts limited per IP and per link (`SHARE_UNLOCK_*`). The unlock cookie is an
+- Password brute force: argon2 hash; at least 8 characters for new or changed passwords (unlock accepts any length,
+  so older short passwords keep working); attempts limited per IP (`SHARE_UNLOCK_IP`) and backed off exponentially per
+  IP and per link ("Rate limiting"). The unlock cookie is an
   HMAC bound to the link id and the current password hash, HttpOnly, `SameSite=Strict`, `Path` = the link's API path, 1 h; changing
   the password or deleting the link invalidates it; a malformed cookie (non-ASCII digits, oversized expiry) is just
 invalid. Passwords are never logged; tokens are replaced by `***` in every log line, uvicorn access log included
@@ -236,6 +259,10 @@ works until it expires or is revoked, so revoke links that should stop working.
 - Name disclosure in drop boxes: upload-only links cannot list, download or get thumbnails, uploads never replace
   (`keep_both`) and answer only `{status, size}`. A collision with an upload running at the same moment answers
   `409 upload_in_progress` without the path; it tells the uploader only that someone is uploading that very name right now.
+- Who may publish: only admins, root and users with `can_share` (set by an admin at approval or later) create or edit
+  links (`403 share_not_allowed`); links made before the flag was taken away keep working until they are revoked.
+- Load on the single Telegram account: at most `SHARE_LINK_STREAMS` downloads/thumbnails per link at once, public
+  uploads always count against the send quota ("Rate limiting").
 - Abuse of uploads: antivirus is forced (`force_scan`, root's `uploads.antivirus=false` and admin bypasses do not apply), files above
   the ClamAV limit are refused, `max_file_size`/`max_upload_bytes` are enforced by atomic SQL, `SHARE_UPLOAD_IP`, plus the
   creator's temp quota and Telegram send quota (the task is the creator's). Residual risk: root is exempt from temp
@@ -248,6 +275,9 @@ works until it expires or is revoked, so revoke links that should stop working.
 
 ## Outgoing requests (URLs and webhooks)
 
+- Downloads by URL accept only an identity body: any `Content-Encoding` other than empty/`identity` fails the task
+  with `download_failed` before a byte is decoded (a nested gzip bomb would otherwise inflate in memory).
+  Site-local IPv6 (`fec0::/10`, deprecated but still routed in some networks) counts as private.
 - Only `http`/`https`. A webhook address (`callback_url` and the `uploads.webhook_url` setting) is checked already on input:
   an IP literal of a non-public address is `422 unsafe_url` at once (`integrations/web.check_webhook`).
 - DNS is resolved once, **all** addresses must be public (`is_global`): no localhost, LAN, link-local,

@@ -41,3 +41,9 @@ class ShareQuotaError(TCloudError):
     """Raised when an upload does not fit the byte limit of the share link."""
 
     code = "share_quota_exceeded"
+
+
+class ShareNotAllowedError(TCloudError):
+    """Raised when a user without can_share creates or edits a public link."""
+
+    code = "share_not_allowed"

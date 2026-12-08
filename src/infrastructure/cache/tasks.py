@@ -21,6 +21,17 @@ ACTIVITY_KINDS = ("read", "write")
 CLAIM_BUSY = 2
 BUSY_BEATS = 3
 
+TAKE_SLOT = """
+local now = tonumber(ARGV[1])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[2]) then
+    return 0
+end
+redis.call('ZADD', KEYS[1], now + tonumber(ARGV[3]), ARGV[4])
+redis.call('PEXPIRE', KEYS[1], math.floor(tonumber(ARGV[3]) * 1000))
+return 1
+"""
+
 UNLOCK = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
     return redis.call('DEL', KEYS[1])
@@ -619,6 +630,32 @@ class TaskStore:
         finally:
             keep.cancel()
             await asyncio.shield(self._mark_activity(key, operation, ACTIVITY_TAIL))
+
+    async def take_share_slot(self, link_id: UUID | str, limit: int) -> str | None:
+        member = uuid4().hex
+        taken = await self._run(
+            TAKE_SLOT,
+            [self._key("share_streams", link_id)],
+            time.time(),
+            limit,
+            ACTIVITY_TTL,
+            member,
+        )
+        return member if taken else None
+
+    async def drop_share_slot(self, link_id: UUID | str, member: str) -> None:
+        await self._redis.zrem(self._key("share_streams", link_id), member)
+
+    @asynccontextmanager
+    async def share_slot(self, link_id: UUID | str, member: str) -> AsyncIterator[None]:
+        keep = asyncio.create_task(
+            self._keep_activity(self._key("share_streams", link_id), member)
+        )
+        try:
+            yield
+        finally:
+            keep.cancel()
+            await asyncio.shield(self.drop_share_slot(link_id, member))
 
     async def channel_infos(self, chat_ids: list[int]) -> dict[int, dict]:
         if not chat_ids:

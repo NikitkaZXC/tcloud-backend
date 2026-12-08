@@ -2,7 +2,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 
-from src.api.dependencies import get_actor, rate_limit_by_user
+from src.api.dependencies import (
+    get_actor,
+    rate_limit_by_user,
+    rate_limit_telegram_write,
+)
 from src.api.schemas import (
     FolderCreate,
     FolderDeleteResponse,
@@ -92,6 +96,7 @@ async def create_selection_archive(
 
 
 @router.delete(
+    dependencies=[Depends(rate_limit_telegram_write)],
     path="",
     name="folders:delete",
     summary="Delete a folder with everything inside from Telegram and the database",

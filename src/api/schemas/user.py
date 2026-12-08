@@ -49,6 +49,10 @@ class PasswordChange(RequestBody):
     new_password: UserPassword
 
 
+class UserApprove(RequestBody):
+    can_share: bool = False
+
+
 class UserCreate(RequestBody):
     login: UserLogin
     password: UserPassword
@@ -58,6 +62,7 @@ class UserCreate(RequestBody):
 class UserUpdate(RequestBody):
     role: ManagedRole | None = None
     blocked: bool | None = None
+    can_share: bool | None = None
     password: UserPassword | None = None
 
 

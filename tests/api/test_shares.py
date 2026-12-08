@@ -9,6 +9,8 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
 import main
+from src.config import settings
+from src.config.models import RateLimitRule
 from tests.api.conftest import listing, path, settle, upload
 from tests.factories import make_image
 
@@ -31,6 +33,8 @@ async def anonymous():
 @pytest.fixture
 async def world(client, make_user, anonymous):
     owner = await make_user("owner")
+    allowed = await client.patch(f"/users/{owner.user_id}", json={"can_share": True})
+    assert allowed.status_code == 200 and allowed.json()["can_share"] is True
     reader = await make_user("reader")
     other = await make_user("other")
     admin = await make_user("boss", "admin")
@@ -456,27 +460,32 @@ async def test_password_unlock_is_bound_to_one_link(world, monkeypatch):
     assert (await anonymous.get(public(second["token"]))).status_code == 200
 
 
-async def test_password_attempts_are_rate_limited(world):
-    link = await share(world.owner, path=path(world.storage), password="secret")
-    statuses = [
-        (
-            await world.anonymous.post(
-                public(link["token"], "/unlock"), json={"password": f"guess{n}"}
-            )
-        ).status_code
-        for n in range(12)
-    ]
-    assert statuses[:10] == [401] * 10 and statuses[10:] == [429, 429]
-    response = await world.anonymous.post(
-        public(link["token"], "/unlock"), json={"password": "secret"}
+async def test_wrong_passwords_back_off_per_ip_and_link(world, monkeypatch):
+    monkeypatch.setattr(
+        settings.rate_limit, "SHARE_UNLOCK_IP", RateLimitRule(limit=100, window=60)
     )
+    link = await share(world.owner, path=path(world.storage), password="secret-pw")
+    url = public(link["token"], "/unlock")
+    statuses = [
+        (await world.anonymous.post(url, json={"password": f"guess{n}"})).status_code
+        for n in range(7)
+    ]
+    assert statuses == [401] * 6 + [429]
+    response = await world.anonymous.post(url, json={"password": "secret-pw"})
     assert response.status_code == 429 and code(response) == "rate_limited"
+    assert 1 <= response.json()["error"]["retry_after"] <= 2
 
 
 async def test_view_links_serve_unlimited_downloads(world):
     link = await share(world.owner, path=path(world.storage))
     target = public(link["token"], f"/files/{world.files['top.txt']}/download")
-    responses = await asyncio.gather(*(world.anonymous.get(target) for _ in range(10)))
+    responses = [await world.anonymous.get(target) for _ in range(10)]
+    responses += await asyncio.gather(
+        *(
+            world.anonymous.get(target)
+            for _ in range(settings.rate_limit.SHARE_LINK_STREAMS)
+        )
+    )
     assert all(response.status_code == 200 for response in responses)
     assert all(response.content == b"top.txt" * 3 for response in responses)
     partial = await world.anonymous.get(target, headers={"range": "bytes=1-"})
@@ -694,7 +703,7 @@ async def test_a_demoted_creator_cannot_manage_old_links(world, login_as):
     "cookie", [b"share_unlock=\xb2.x", ("share_unlock=" + "9" * 5000 + ".x").encode()]
 )
 async def test_garbage_unlock_cookies_are_rejected(world, cookie):
-    link = await share(world.owner, path=path(world.storage), password="secret")
+    link = await share(world.owner, path=path(world.storage), password="secret-pw")
     response = await world.anonymous.get(
         public(link["token"]), headers={"cookie": cookie}
     )

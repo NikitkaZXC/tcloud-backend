@@ -29,6 +29,7 @@ class RateLimitSettings(BaseSettings):
     UPLOAD_BATCH_USER: RateLimitRule = RateLimitRule(limit=30, window=60)
     TELEGRAM_SEND_MINUTE_USER: RateLimitRule = RateLimitRule(limit=30, window=60)
     TELEGRAM_SEND_DAY_USER: RateLimitRule = RateLimitRule(limit=2000, window=86400)
+    TELEGRAM_WRITE_USER: RateLimitRule = RateLimitRule(limit=60, window=600)
     STORAGE_CREATE_USER: RateLimitRule = RateLimitRule(limit=5, window=3600)
     ARCHIVE_USER: RateLimitRule = RateLimitRule(limit=30, window=3600)
     PREVIEWS_BACKFILL_USER: RateLimitRule = RateLimitRule(limit=3, window=3600)
@@ -38,4 +39,7 @@ class RateLimitSettings(BaseSettings):
     SHARE_IP: RateLimitRule = RateLimitRule(limit=600, window=60)
     SHARE_UPLOAD_IP: RateLimitRule = RateLimitRule(limit=60, window=60)
     SHARE_UNLOCK_IP: RateLimitRule = RateLimitRule(limit=10, window=60)
-    SHARE_UNLOCK_LINK: RateLimitRule = RateLimitRule(limit=30, window=900)
+    SHARE_UNLOCK_FREE: int = 5
+    SHARE_UNLOCK_LINK_MAX_DELAY: int = 60
+    SHARE_UNLOCK_IP_MAX_DELAY: int = 3600
+    SHARE_LINK_STREAMS: int = 4

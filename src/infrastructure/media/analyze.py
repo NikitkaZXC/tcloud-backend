@@ -2,7 +2,6 @@ import io
 import json
 import mimetypes
 import subprocess
-import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -109,17 +108,27 @@ def _name_fits(kind: MediaKind, ext: str) -> bool:
     return ext in EXTENSIONS[kind]
 
 
+class TooManyPixelsError(Exception):
+    """Raised when an image has more pixels than Image.MAX_IMAGE_PIXELS."""
+
+
+def check_pixels(image: Image.Image) -> None:
+    width, height = image.size
+    if width * height > Image.MAX_IMAGE_PIXELS:
+        raise TooManyPixelsError
+
+
 def _image(path: Path, mime: str) -> Media:
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(path) as image:
-                image.verify()
-            with Image.open(path) as image:
-                image.load()
-                width, height = image.size
-                frames = getattr(image, "n_frames", 1)
-    except Image.DecompressionBombError, Image.DecompressionBombWarning:
+        with Image.open(path) as image:
+            check_pixels(image)
+            image.verify()
+        with Image.open(path) as image:
+            check_pixels(image)
+            image.load()
+            width, height = image.size
+            frames = getattr(image, "n_frames", 1)
+    except Image.DecompressionBombError, TooManyPixelsError:
         raise InvalidMediaError("image has too many pixels") from None
     except Exception:
         raise InvalidMediaError(DAMAGED) from None
@@ -231,6 +240,7 @@ def photo_fits(media: Media, size: int) -> bool:
 
 def to_jpeg(source: Path, target: Path) -> None:
     with Image.open(source) as image:
+        check_pixels(image)
         image.convert("RGB").save(target, "JPEG", quality=95)
 
 
@@ -270,6 +280,7 @@ def thumbnail(source: Path, target: Path, duration: float | None) -> bool:
 
 def preview(source: Path) -> bytes:
     with Image.open(source) as image:
+        check_pixels(image)
         image.thumbnail((THUMB_SIDE, THUMB_SIDE))
         frame = ImageOps.exif_transpose(image).convert("RGB")
     for quality in (80, 60, 40, 20):

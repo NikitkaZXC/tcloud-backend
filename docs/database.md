@@ -28,6 +28,7 @@ erDiagram
         text role "root, admin, user; one root"
         bool blocked
         bool pending "self-registered, waits for approval"
+        bool can_share "may create public links"
         int failed_logins
         timestamptz locked_until
         timestamptz last_login_at
@@ -134,7 +135,7 @@ does not exist yet and survives its deletion, and files and folders are linked b
 |---|---|---|
 | `storages` | `id`, `tg_chat_id`, `owner_id` (the user who created it, `NULL` for storages created before `0016`, connected from `TELEGRAM_CHATS` or whose owner was deleted: only admins reach those; flows/storages.md "Owners"), dates. Title, description, photo live only in Telegram | `UNIQUE(tg_chat_id)`: a channel is connected once; `ix_storages_owner_id`: the owned storages of the actor on every request, the per-user storage cap and the global cap (count of storages joined to `users` with role `user`); FK `ON DELETE SET NULL` |
 | `folders` | `storage_id`, `path` (`a/b/c`, without the root) | `UNIQUE(storage_id, path)`; `(storage_id, path text_pattern_ops)`: `LIKE 'a/%'` for child folders and recursive delete; GIN `pg_trgm` on `lower(path)`: folder search by name |
-| `users` | `login` (case-insensitive), argon2 `password_hash`, `role` (`root`/`admin`/`user`), `blocked`, `pending` (self-registered and not yet approved, flows/users.md "Registration"), `failed_logins`, `locked_until`, `last_login_at`, `settings` (JSONB, only keys the user set, `'{}'` means all defaults; flows/settings.md) | `ux_users_login_lower` `UNIQUE(lower(login))`: sign-in, registration and creation look logins up ignoring case, and `Bob`/`bob` cannot coexist; partial `ix_users_pending (created_at) WHERE pending`: the pending cap count and `GET /api/users?pending=true`; partial `UNIQUE(role) WHERE role = 'root'`: a single root |
+| `users` | `login` (case-insensitive), argon2 `password_hash`, `role` (`root`/`admin`/`user`), `blocked`, `pending` (self-registered and not yet approved, flows/users.md "Registration"), `can_share` (may create and edit public share links; admins and root always may, flows/shares.md), `failed_logins`, `locked_until`, `last_login_at`, `settings` (JSONB, only keys the user set, `'{}'` means all defaults; flows/settings.md) | `ux_users_login_lower` `UNIQUE(lower(login))`: sign-in, registration and creation look logins up ignoring case, and `Bob`/`bob` cannot coexist; partial `ix_users_pending (created_at) WHERE pending`: the pending cap count and `GET /api/users?pending=true`; partial `UNIQUE(role) WHERE role = 'root'`: a single root |
 | `refresh_tokens` | `user_id`, HMAC `token_hash`, `access_jti`, user agent, IP, `signed_in_at`, `expires_at`, `revoked` | `UNIQUE(token_hash)`: lookup on refresh; `user_id`: a user's sessions, revoking all of them |
 | `api_keys` | `user_id`, `name`, HMAC `key_hash`, `last_used_at` | `UNIQUE(key_hash)`: `X-API-Key` check; `user_id`: key list |
 | `folder_grants` | `user_id`, `storage_id`, `path` (folder without the root, `''` is the whole storage), `recursive`, `can_read`, `can_upload`, `can_delete` | `UNIQUE(user_id, storage_id, path)`: one grant per folder, and the user's grants on every request; `storage_id`: cascade delete with the storage and the owner's grant list `GET /api/storages/{id}/grants` |
@@ -177,6 +178,7 @@ Upload tasks are not stored in the DB: the queue is RabbitMQ, status and progres
 | `0015` | `file_parts` and `ix_file_parts_message`: files bigger than one Telegram message |
 | `0016` | `users.pending`, `ix_users_pending`; `UNIQUE(login)` replaced by `ux_users_login_lower` (the upgrade stops with the list of clashing logins if two users differ only by case: rename or delete one and rerun); `storages.owner_id` + `ix_storages_owner_id` |
 | `0017` | `share_links` with its indexes and checks (flows/shares.md) |
+| `0018` | `users.can_share` (default `false`) |
 
 New revision: `uv run alembic revision --autogenerate -m "..."`. Existing files are never edited.
 `tests/integration/test_migrations.py` checks that the models match the migrations and that everything downgrades to `base` and back.

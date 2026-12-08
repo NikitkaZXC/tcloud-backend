@@ -98,6 +98,7 @@ STATUS_BY_CODE = {
     "share_link_not_found": status.HTTP_404_NOT_FOUND,
     "share_invalid_mode": status.HTTP_422_UNPROCESSABLE_CONTENT,
     "share_forbidden": status.HTTP_403_FORBIDDEN,
+    "share_not_allowed": status.HTTP_403_FORBIDDEN,
     "share_quota_exceeded": status.HTTP_413_CONTENT_TOO_LARGE,
 }
 

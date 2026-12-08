@@ -83,6 +83,7 @@ async def make_actor(
         jti=jti,
         grants=[GrantServiceRead.from_db(grant) for grant in grants],
         owned=owned,
+        can_share=user.can_share,
         settings=stored,
     )
 
@@ -184,11 +185,11 @@ class UserAuthService:
             await verify_password(password, DUMMY_HASH)
             raise locked_error(int((user.locked_until - now).total_seconds()))
         if not await verify_password(password, user.password_hash):
-            user.failed_logins += 1
-            locked = user.failed_logins >= settings.jwt.MAX_FAILED_LOGINS
-            if locked:
-                user.failed_logins = 0
-                user.locked_until = now + timedelta(minutes=settings.jwt.LOCK_MINUTES)
+            locked = await self._users.add_failed_login(
+                user.id,
+                settings.jwt.MAX_FAILED_LOGINS,
+                now + timedelta(minutes=settings.jwt.LOCK_MINUTES),
+            )
             await self._session.commit()
             logger.warning("Sign in failed: wrong password for user {}", user.id)
             if locked:

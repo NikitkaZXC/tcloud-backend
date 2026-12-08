@@ -6,13 +6,13 @@ serves `/s/<token>` and calls the public API `/api/public/shares/<token>/...`. C
 
 ## Who manages links
 
-Only who may manage the storage: its owner (`Actor.owned`), admin and root, the same rule as `access.require_owner` after
+Only who may manage the storage: its owner (`Actor.owned`), admin and root, and an owner who is a `user` also needs `can_share` (set by an admin at approval or with `PATCH /api/users/{id}`); without it creating or editing a link answers `403 share_not_allowed` after the ownership check, while existing links keep working and can still be deleted. That is the same rule as `access.require_owner` after
 `check_visible` (unknown and foreign storages both `403`). Grantees, even with every flag, cannot share. Several links per
 target are allowed, each with an optional `label`, and each is revoked on its own.
 
 | Method and path | What |
 |---|---|
-| `POST /api/shares` | create: `{"path": "tcloud/<storage>[/folder]"}` or `{"file_id": "<uuid>"}` (exactly one), `can_read` (default `true`), `can_upload` (default `false`), optional `label`, `password`, `expires_at` (aware ISO datetime in the future), `max_file_size`, `max_upload_bytes` → `201` with the link and **`token` and `url` (`/s/<token>`), shown only here** |
+| `POST /api/shares` | create: `{"path": "tcloud/<storage>[/folder]"}` or `{"file_id": "<uuid>"}` (exactly one), `can_read` (default `true`), `can_upload` (default `false`), optional `label`, `password` (8–256 characters, `422` otherwise), `expires_at` (aware ISO datetime in the future), `max_file_size`, `max_upload_bytes` → `201` with the link and **`token` and `url` (`/s/<token>`), shown only here** |
 | `GET /api/shares` | links the caller created on storages they still manage (a demoted creator no longer sees them) |
 | `GET /api/storages/{id}/shares?path=&file_id=` | links of a storage (owner, admin); `path` keeps the links whose target is exactly that folder (the storage path = storage links), `file_id` the links of that file |
 | `GET /api/storages/{id}/access?path=` | who can open the storage or folder: grants and active links on it, below it and above it ("Who has access") |
@@ -70,7 +70,7 @@ sequenceDiagram
     else password set and no valid unlock cookie
         A-->>B: 401 share_password_required
         B->>A: POST /unlock {password}
-        A->>A: rate limits SHARE_UNLOCK_IP, SHARE_UNLOCK_LINK
+        A->>A: rate limit SHARE_UNLOCK_IP, backoff lock per IP and link (429)
         A->>DB: same lookup, argon2 verify
         A-->>B: 204 Set-Cookie share_unlock (HttpOnly, SameSite=Strict, Path=/api/public/shares/token, 1 h) or 401 share_password_invalid
     else valid
@@ -125,7 +125,7 @@ and **`force_scan=true`**: the pipeline scans even when root switched `uploads.a
 Files above the antivirus limit are refused before the body (`max_file_size` includes it). Before the body is read, the
 size is reserved atomically: `UPDATE ... SET uploaded_bytes = uploaded_bytes + size WHERE uploaded_bytes + size <=
 max_upload_bytes`; a failed request gives it back. Bytes accepted and later rejected by the pipeline (virus, unscannable)
-stay counted. The task belongs to the creator: it shows in their tasks and counts towards their temp quota and Telegram send quota.
+stay counted. The task belongs to the creator: it shows in their tasks and counts towards their temp quota and Telegram send quota (also for a root creator, who is otherwise exempt). Downloads and thumbnails of one link run at most `RATE_LIMIT_SHARE_LINK_STREAMS` (4) at once; more answer `429 rate_limited` with `retry_after`.
 Single POST only, no upload sessions, so one file is limited by the effective `max_file_size` and the request body time.
 
 ## Who has access

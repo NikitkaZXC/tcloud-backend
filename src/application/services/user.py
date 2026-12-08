@@ -34,6 +34,8 @@ from src.infrastructure.security import (
     verify_password,
 )
 
+GUESSABLE_ROOT_LOGINS = ("root", "admin")
+
 
 class UserService:
     def __init__(
@@ -69,6 +71,12 @@ class UserService:
     async def ensure_root(self) -> None:
         login = settings.root.LOGIN
         password = settings.root.PASSWORD.get_secret_value()
+        if login.lower() in GUESSABLE_ROOT_LOGINS:
+            logger.warning(
+                "ROOT_LOGIN is {}: anyone can lock root out with wrong passwords, "
+                "set a non-obvious login",
+                login,
+            )
         root = await self._repo.get_root()
         taken = await self._repo.get_by_login(login)
         if taken and (not root or taken.id != root.id):
@@ -85,7 +93,10 @@ class UserService:
         if not await verify_password(password, root.password_hash):
             root.password_hash = await hash_password(password)
             await self._auth.revoke_all(root.id)
-            logger.info("Root password changed from ROOT_PASSWORD, sessions revoked")
+            await self._auth.revoke_keys(root.id)
+            logger.info(
+                "Root password changed from ROOT_PASSWORD, sessions and API keys revoked"
+            )
         await self._session.commit()
 
     async def me(self, actor: Actor) -> UserServiceRead:
@@ -174,11 +185,14 @@ class UserService:
             raise await self._taken(login) from None
         logger.info("User {} registered and waits for approval", user.id)
 
-    async def approve(self, actor: Actor, user_id: UUID) -> UserServiceRead:
+    async def approve(
+        self, actor: Actor, user_id: UUID, can_share: bool = False
+    ) -> UserServiceRead:
         user = await self.get_manageable(actor, user_id)
         if not user.pending:
             raise UserNotPendingError("user is not waiting for approval")
         user.pending = False
+        user.can_share = can_share
         await self._session.commit()
         logger.info("User {} approved by {}", user.id, actor.user_id)
         return UserServiceRead.from_db(await self.get_db(user.id))
@@ -194,6 +208,8 @@ class UserService:
         revoke = keys = False
         if data.role is not None and data.role != user.role:
             user.role, revoke, keys = data.role, True, True
+        if data.can_share is not None:
+            user.can_share = data.can_share
         if data.blocked is not None:
             user.blocked = data.blocked
             revoke = revoke or data.blocked
