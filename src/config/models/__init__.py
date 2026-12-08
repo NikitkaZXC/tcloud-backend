@@ -8,6 +8,7 @@ from .rate_limit import RateLimitRule, RateLimitSettings
 from .redis import RedisSettings
 from .root import RootSettings
 from .telegram import TelegramSettings
+from .torrent import TorrentSettings
 from .upload import UploadSettings
 
 __all__ = [
@@ -22,5 +23,6 @@ __all__ = [
     "RedisSettings",
     "RootSettings",
     "TelegramSettings",
+    "TorrentSettings",
     "UploadSettings",
 ]

@@ -9,6 +9,7 @@ from src.config.models import (
     RedisSettings,
     RootSettings,
     TelegramSettings,
+    TorrentSettings,
     UploadSettings,
 )
 
@@ -25,6 +26,7 @@ class Settings:
     jwt: JWTSettings = JWTSettings()
     root: RootSettings = RootSettings()
     rate_limit: RateLimitSettings = RateLimitSettings()
+    torrent: TorrentSettings = TorrentSettings()
 
 
 settings = Settings()
