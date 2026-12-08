@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -7,6 +8,7 @@ from src.application.schemas.settings import SettingsServiceRead
 from src.infrastructure.database.models import (
     ApiKeyDB,
     FolderGrantDB,
+    GrantInvitationDB,
     RefreshTokenDB,
     UserDB,
 )
@@ -49,6 +51,46 @@ class StorageGrantServiceRead(GrantServiceRead):
             user_id=grant.user_id,
             login=login,
         )
+
+
+class InvitationServiceRead(BaseModel):
+    status: Literal["invited"] = "invited"
+    id: UUID
+    storage_id: UUID
+    folder: str
+    path: str
+    login: str
+    recursive: bool
+    can_read: bool
+    can_upload: bool
+    can_delete: bool
+    expires_at: datetime
+    inviter_login: str | None = None
+
+    @classmethod
+    def from_db(
+        cls, invitation: GrantInvitationDB, inviter_login: str | None = None
+    ) -> "InvitationServiceRead":
+        return cls(
+            id=invitation.id,
+            storage_id=invitation.storage_id,
+            folder=invitation.path,
+            path=join_path(invitation.storage_id, invitation.path),
+            login=invitation.login,
+            recursive=invitation.recursive,
+            can_read=invitation.can_read,
+            can_upload=invitation.can_upload,
+            can_delete=invitation.can_delete,
+            expires_at=invitation.expires_at,
+            inviter_login=inviter_login,
+        )
+
+
+class GrantRightsServiceUpdate(BaseModel):
+    recursive: bool | None = None
+    can_read: bool | None = None
+    can_upload: bool | None = None
+    can_delete: bool | None = None
 
 
 class GrantServiceCreate(BaseModel):

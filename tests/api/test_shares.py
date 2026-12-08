@@ -11,7 +11,7 @@ from sqlalchemy import text
 import main
 from src.config import settings
 from src.config.models import RateLimitRule
-from tests.api.conftest import listing, path, settle, upload
+from tests.api.conftest import invite, listing, path, settle, upload
 from tests.factories import make_image
 
 
@@ -44,17 +44,16 @@ async def world(client, make_user, anonymous):
         task = await upload(owner, path(storage, name), name.encode() * 3)
         assert task["status"] == "done", task
         files[name] = task["file"]["uuid"]
-    granted = await owner.put(
-        f"/storages/{storage['id']}/grants",
-        json={
-            "login": "reader",
-            "path": path(storage),
-            "can_read": True,
-            "can_upload": True,
-            "can_delete": True,
-        },
+    await invite(
+        owner,
+        reader,
+        storage["id"],
+        login="reader",
+        path=path(storage),
+        can_read=True,
+        can_upload=True,
+        can_delete=True,
     )
-    assert granted.status_code == 200, granted.text
     return SimpleNamespace(
         root=client,
         owner=owner,
@@ -586,11 +585,14 @@ async def test_public_uploads_are_always_scanned(world, client, scanner):
 async def test_close_folder_removes_links_and_grants_below_only(world, make_user):
     owner, storage = world.owner, world.storage
     for folder in ("docs", "docs/sub", "secret"):
-        response = await owner.put(
-            f"/storages/{storage['id']}/grants",
-            json={"login": "other", "path": path(storage, folder), "can_read": True},
+        await invite(
+            owner,
+            world.other,
+            storage["id"],
+            login="other",
+            path=path(storage, folder),
+            can_read=True,
         )
-        assert response.status_code == 200
     links = {
         name: await share(
             owner, path=path(storage, name) if name != "-" else path(storage)

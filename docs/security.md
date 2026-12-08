@@ -89,6 +89,7 @@
 | `TELEGRAM_SEND_MINUTE_USER` | 30 / 60 s | user (except root) | tasks that send to Telegram: checked at creation, recorded when queued, `429 send_quota_exceeded` (flows/uploads.md, "Telegram send quota") |
 | `TELEGRAM_SEND_DAY_USER` | 2000 / 86400 s | user (except root) | the same, per day |
 | `TELEGRAM_WRITE_USER` | 60 / 600 s | user (except root, like the send quota) | one shared budget for every other Telegram write a user triggers: `PATCH /api/storages/{id}` (title/about), `PUT`/`DELETE /api/storages/{id}/photo`, `DELETE /api/storages/{id}` (channel delete), `DELETE /api/files/{id}`, `DELETE /api/folders` (`rate_limit_telegram_write`) |
+| `INVITE_USER` | 20 / 3600 s | user | `PUT /api/storages/{id}/grants` (invitations by login, flows/storages.md "Invitations") |
 | `STORAGE_CREATE_USER` | 5 / 3600 s | user | `POST /api/storages` (each one is a new Telegram channel; Telegram bans frequent channel creation) |
 | `ARCHIVE_USER` | 30 / 3600 s | user | `POST /api/folders/archive`, `/folders/archive/selection` |
 | `PREVIEWS_BACKFILL_USER` | 3 / 3600 s | user | `POST /api/files/previews/backfill` |

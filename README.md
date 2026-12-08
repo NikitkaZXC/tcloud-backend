@@ -64,7 +64,7 @@ All endpoints are under `/api`. Auth is the `access` cookie or `X-API-Key`. The 
 | Registration | `GET /auth/register/challenge`, `POST /auth/register`, `POST /users/{id}/approve` | proof-of-work, account waits for admin approval |
 | Telegram (root) | `POST /telegram/{api\|upload\|download}/qr\|code\|sign-in\|password` | sign in to Telegram sessions |
 | Users | `GET\|POST /users`, `PUT /users/{id}/grants`, `POST /users/{id}/api-keys`, `GET /users/{id}/sessions` | users, grants, API keys, sessions (root) |
-| Storages | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET\|PUT /storages/{id}/grants`, `GET /storages/activity` | Telegram channels (owned by their creator), owner grants, read and write indicators |
+| Storages | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET\|PUT /storages/{id}/grants` (invitations), `GET /invitations`, `POST /invitations/{id}/accept`, `GET /storages/activity` | Telegram channels (owned by their creator), owner grants, read and write indicators |
 | Share links | `POST\|GET /shares`, `GET /storages/{id}/shares`, `GET /storages/{id}/access`, `PATCH\|DELETE /shares/{id}`, `POST /shares/close`; public `/public/shares/{token}[/items\|/unlock\|/uploads\|/files/{id}/download\|thumb]` | links without an account to a storage, folder or file: view, drop box or both, password, expiry, limits |
 | Folders | `GET\|POST\|DELETE /folders?path=`, `POST /folders/archive[/selection]` | listing, create, delete, archive |
 | Files | `GET /files/{id}`, `/files/{id}/download`, `/files/{id}/thumb`, `/files/search`, `DELETE /files/{id}` | metadata, download with `Range`, previews, search |

@@ -30,6 +30,7 @@ class RateLimitSettings(BaseSettings):
     TELEGRAM_SEND_MINUTE_USER: RateLimitRule = RateLimitRule(limit=30, window=60)
     TELEGRAM_SEND_DAY_USER: RateLimitRule = RateLimitRule(limit=2000, window=86400)
     TELEGRAM_WRITE_USER: RateLimitRule = RateLimitRule(limit=60, window=600)
+    INVITE_USER: RateLimitRule = RateLimitRule(limit=20, window=3600)
     STORAGE_CREATE_USER: RateLimitRule = RateLimitRule(limit=5, window=3600)
     ARCHIVE_USER: RateLimitRule = RateLimitRule(limit=30, window=3600)
     PREVIEWS_BACKFILL_USER: RateLimitRule = RateLimitRule(limit=3, window=3600)

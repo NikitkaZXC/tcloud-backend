@@ -6,7 +6,7 @@ from httpx import ASGITransport, AsyncClient
 
 import main
 from src.config import settings
-from tests.api.conftest import path, upload, wait_task
+from tests.api.conftest import invite, path, upload, wait_task
 from tests.factories import PDF
 
 ACTORS = [
@@ -39,19 +39,25 @@ async def world(client, make_user, remote):
     storage = response.json()
     assert storage["owner_id"] == owner.user_id
     foreign = (await other.post("/storages", json={"name": "Theirs"})).json()
-    await other.put(
-        f"/storages/{foreign['id']}/grants",
-        json={"login": "outsider", "path": path(foreign), "can_read": True},
+    await invite(
+        other,
+        outsider,
+        foreign["id"],
+        login="outsider",
+        path=path(foreign),
+        can_read=True,
     )
     docs = await upload(owner, path(storage, "docs/a.pdf"), PDF)
     secret = await upload(owner, path(storage, "secret/b.pdf"), PDF)
     assert docs["status"] == secret["status"] == "done", (docs, secret)
-    granted = await owner.put(
-        f"/storages/{storage['id']}/grants",
-        json={"login": "READER", "path": path(storage, "docs"), "can_read": True},
+    await invite(
+        owner,
+        reader,
+        storage["id"],
+        login="READER",
+        path=path(storage, "docs"),
+        can_read=True,
     )
-    assert granted.status_code == 200, granted.text
-    assert granted.json()["login"] == "reader"
     anonymous = AsyncClient(
         transport=ASGITransport(main.app), base_url="http://test/api"
     )
@@ -252,7 +258,7 @@ WRITES = {
     "selection archive": 202,
     "file delete": 204,
     "folder delete": 200,
-    "grant": 200,
+    "grant": 202,
 }
 
 
@@ -365,21 +371,32 @@ async def test_owner_grant_rules(world, client, make_user, engine):
     grant = {"path": path(storage, "docs"), "can_read": True}
     response = await owner.put(url, json={**grant, "login": "owner"})
     assert response.status_code == 403
-    for login in ("nobody", "boss", "root"):
-        response = await owner.put(url, json={**grant, "login": login})
-        assert response.status_code == 404 and code(response) == "user_not_found"
     blocked = await make_user("blocked")
     await client.patch(f"/users/{blocked.user_id}", json={"blocked": True})
-    response = await owner.put(url, json={**grant, "login": "blocked"})
-    assert response.status_code == 404 and code(response) == "user_not_found"
     async with engine.begin() as connection:
         from sqlalchemy import text
 
         await connection.execute(
             text("UPDATE users SET pending = true WHERE login = 'other'")
         )
-    response = await owner.put(url, json={**grant, "login": "other"})
-    assert response.status_code == 404 and code(response) == "user_not_found"
+    for login in ("nobody", "boss", "root", "blocked", "other"):
+        response = await owner.put(url, json={**grant, "login": login})
+        assert response.status_code == 202, response.text
+        assert set(response.json()) == {
+            "status",
+            "id",
+            "storage_id",
+            "folder",
+            "path",
+            "login",
+            "recursive",
+            "can_read",
+            "can_upload",
+            "can_delete",
+            "expires_at",
+            "inviter_login",
+        }
+        assert response.json()["login"] == login
     response = await owner.put(
         url, json={"login": "outsider", "path": path(world.foreign), "can_read": True}
     )

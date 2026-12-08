@@ -79,6 +79,7 @@ STATUS_BY_CODE = {
     "user_not_found": status.HTTP_404_NOT_FOUND,
     "user_exists": status.HTTP_409_CONFLICT,
     "grant_not_found": status.HTTP_404_NOT_FOUND,
+    "invitation_not_found": status.HTTP_404_NOT_FOUND,
     "api_key_not_found": status.HTTP_404_NOT_FOUND,
     "user_session_not_found": status.HTTP_404_NOT_FOUND,
     "user_pending": status.HTTP_403_FORBIDDEN,

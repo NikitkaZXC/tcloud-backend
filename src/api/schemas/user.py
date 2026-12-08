@@ -7,6 +7,7 @@ from src.api.schemas.base import RequestBody
 from src.application.schemas import (
     ApiKeyServiceRead,
     GrantServiceRead,
+    InvitationServiceRead,
     SettingsServiceRead,
     StorageGrantServiceRead,
     UserServiceRead,
@@ -105,6 +106,17 @@ class GrantResponse(GrantServiceRead):
 
 class StorageGrantResponse(StorageGrantServiceRead):
     pass
+
+
+class InvitationResponse(InvitationServiceRead):
+    pass
+
+
+class GrantRightsUpdate(RequestBody):
+    recursive: bool | None = None
+    can_read: bool | None = None
+    can_upload: bool | None = None
+    can_delete: bool | None = None
 
 
 class ApiKeyResponse(ApiKeyServiceRead):

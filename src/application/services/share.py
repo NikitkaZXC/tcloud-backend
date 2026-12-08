@@ -28,6 +28,7 @@ from src.application.exception import (
 )
 from src.application.schemas import (
     AccessEntryServiceRead,
+    AccessInvitationServiceRead,
     AccessUserServiceRead,
     Actor,
     FolderEntryServiceRead,
@@ -57,6 +58,7 @@ from src.infrastructure.database.repositories import (
     FileRepository,
     FolderRepository,
     GrantRepository,
+    InvitationRepository,
     ShareRepository,
     UserRepository,
 )
@@ -141,6 +143,7 @@ class ShareService:
         self._files = FileRepository(session)
         self._folders = FolderRepository(session)
         self._grants = GrantRepository(session)
+        self._invitations = InvitationRepository(session)
         self._users = UserRepository(session)
 
     async def _target(
@@ -265,6 +268,32 @@ class ShareService:
                         can_delete=grant.can_delete,
                         user=AccessUserServiceRead(id=grant.user_id, login=login),
                         link=None,
+                    )
+                )
+        for invitation in await self._invitations.get_by_storage(storage_id):
+            found = relation(invitation.path, None, invitation.recursive, folder)
+            if found:
+                entries.append(
+                    AccessEntryServiceRead(
+                        kind="invitation",
+                        id=invitation.id,
+                        type="folder" if invitation.path else "storage",
+                        path=join_path(storage_id, invitation.path),
+                        relative=invitation.path,
+                        folder_id=None,
+                        file_id=None,
+                        relation=found,
+                        recursive=invitation.recursive,
+                        can_read=invitation.can_read,
+                        can_upload=invitation.can_upload,
+                        can_delete=invitation.can_delete,
+                        user=None,
+                        link=None,
+                        invitation=AccessInvitationServiceRead(
+                            id=invitation.id,
+                            login=invitation.login,
+                            expires_at=invitation.expires_at,
+                        ),
                     )
                 )
         for row in await self._repo.get_by_storage(storage_id, only_active=True):

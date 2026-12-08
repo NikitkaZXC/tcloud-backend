@@ -97,8 +97,14 @@ class AccessUserServiceRead(BaseModel):
     login: str
 
 
+class AccessInvitationServiceRead(BaseModel):
+    id: UUID
+    login: str
+    expires_at: datetime
+
+
 class AccessEntryServiceRead(BaseModel):
-    kind: Literal["user", "link"]
+    kind: Literal["user", "link", "invitation"]
     id: UUID
     type: ShareKind
     path: str
@@ -112,6 +118,7 @@ class AccessEntryServiceRead(BaseModel):
     can_delete: bool
     user: AccessUserServiceRead | None
     link: ShareServiceRead | None
+    invitation: AccessInvitationServiceRead | None = None
 
 
 class ShareCreatedServiceRead(ShareServiceRead):
