@@ -34,9 +34,11 @@ from src.application.schemas import (
 from src.application.services.access import (
     allowed,
     leads_to_grant,
+    manages,
     read_scopes,
     require,
 )
+from src.application.services.exposure import exposure, file_mark, folder_mark
 from src.application.services.storage import StorageService
 from src.application.services.task import TaskService
 from src.application.services.temp import temp_path
@@ -129,7 +131,11 @@ class FolderService:
         return FolderServiceRead.from_db(await self._repo.get_by_path(storage_id, path))
 
     async def get_listing(
-        self, actor: Actor, raw_path: str, params: FolderListingServiceCreate
+        self,
+        actor: Actor,
+        raw_path: str,
+        params: FolderListingServiceCreate,
+        marks: bool = True,
     ) -> FolderListingServiceRead:
         ui = actor.settings.interface
         sort_by = params.sort_by or ui.sort_by
@@ -197,11 +203,17 @@ class FolderService:
                 scopes,
                 [folder.path.rpartition("/")[2] for folder in on_page],
             )
+        points = (
+            (await exposure(self._session, [storage_id]))[storage_id]
+            if marks and manages(actor, storage_id)
+            else None
+        )
         entries = {
             folder.id: FolderEntryServiceRead(
                 **FolderServiceRead.from_db(folder).model_dump(),
                 files=sizes.get(name, (0, 0))[0],
                 size=sizes.get(name, (0, 0))[1],
+                access=folder_mark(points, folder.path) if points is not None else None,
             )
             for folder in on_page
             for name in [folder.path.rpartition("/")[2]]
@@ -220,7 +232,8 @@ class FolderService:
                     entries[ident]
                     if group == 0
                     else FileEntryServiceRead(
-                        **FileServiceRead.from_db(*files[ident]).model_dump()
+                        **FileServiceRead.from_db(*files[ident]).model_dump(),
+                        access=file_mark(points, ident) if points is not None else None,
                     )
                 )
                 for group, ident, _ in page

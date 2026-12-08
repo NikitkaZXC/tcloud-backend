@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import Select, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infrastructure.database.models import (
@@ -26,6 +26,10 @@ def listed() -> Select:
         .outerjoin(FileDB, FileDB.id == ShareLinkDB.file_id)
         .order_by(ShareLinkDB.created_at, ShareLinkDB.id)
     )
+
+
+def active() -> ColumnElement[bool]:
+    return or_(ShareLinkDB.expires_at.is_(None), ShareLinkDB.expires_at > func.now())
 
 
 class ShareRepository:
@@ -56,10 +60,7 @@ class ShareRepository:
                 .outerjoin(FolderDB, FolderDB.id == ShareLinkDB.folder_id)
                 .where(
                     ShareLinkDB.token_hash == token_hash,
-                    or_(
-                        ShareLinkDB.expires_at.is_(None),
-                        ShareLinkDB.expires_at > func.now(),
-                    ),
+                    active(),
                     UserDB.blocked.is_(False),
                     UserDB.pending.is_(False),
                     or_(
@@ -72,9 +73,29 @@ class ShareRepository:
         ).first()
         return (row[0], row[1]) if row else None
 
-    async def get_by_storage(self, storage_id: UUID) -> list[ShareRow]:
+    async def get_by_storage(
+        self, storage_id: UUID, only_active: bool = False
+    ) -> list[ShareRow]:
         statement = listed().where(ShareLinkDB.storage_id == storage_id)
+        if only_active:
+            statement = statement.where(active())
         return [tuple(row) for row in (await self._session.execute(statement)).all()]
+
+    async def get_active_targets(
+        self, storage_ids: list[UUID]
+    ) -> list[tuple[UUID, str | None, UUID | None, str | None]]:
+        result = await self._session.execute(
+            select(
+                ShareLinkDB.storage_id,
+                FolderDB.path,
+                ShareLinkDB.file_id,
+                FileDB.folder_path,
+            )
+            .outerjoin(FolderDB, FolderDB.id == ShareLinkDB.folder_id)
+            .outerjoin(FileDB, FileDB.id == ShareLinkDB.file_id)
+            .where(ShareLinkDB.storage_id.in_(storage_ids), active())
+        )
+        return [tuple(row) for row in result.all()]
 
     async def get_by_creator(self, user_id: UUID) -> list[ShareRow]:
         statement = listed().where(ShareLinkDB.created_by == user_id)

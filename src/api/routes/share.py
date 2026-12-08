@@ -23,6 +23,7 @@ from src.api.dependencies import (
 )
 from src.api.routes.file import requested_range, stream_file
 from src.api.schemas import (
+    AccessEntryResponse,
     PublicListingResponse,
     PublicListParams,
     PublicShareResponse,
@@ -107,6 +108,21 @@ async def get_storage_shares(
     share_service: ShareService = Depends(get_service_share),
 ) -> list[ShareResponse]:
     return await share_service.storage_links(actor, storage_id, path, file_id)
+
+
+@router.get(
+    path="/storages/{storage_id}/access",
+    name="storages:access",
+    summary="Who can open a storage or folder (path): user grants and active public links on it, below it and above it (owner, admin)",
+    status_code=status.HTTP_200_OK,
+)
+async def get_storage_access(
+    storage_id: UUID,
+    path: Annotated[str | None, Query(min_length=1, max_length=1024)] = None,
+    actor: Actor = Depends(get_actor),
+    share_service: ShareService = Depends(get_service_share),
+) -> list[AccessEntryResponse]:
+    return await share_service.access(actor, storage_id, path)
 
 
 @router.post(

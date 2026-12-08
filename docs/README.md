@@ -42,5 +42,5 @@ commit.** A new diagram is a ` ```mermaid ` block; before committing check that 
 | [flows/storages.md](flows/storages.md) | storages: create and delete (diagram), connecting from `.env`, the `TCloud` chat folder (diagram), channel count cache (diagram), read and write indicators |
 | [flows/folders-and-files.md](flows/folders-and-files.md) | paths, folders, metadata, download with Range and decryption (diagram), archives (diagram), previews, search, delete |
 | [flows/settings.md](flows/settings.md) | user settings: tolerant read, strict `PATCH`, merge (diagram), all keys, defaults for uploads and archives |
-| [flows/shares.md](flows/shares.md) | public share links: management API, modes, target binding, validity check (diagram), password unlock cookie, download and upload limits, close folder, grant presets |
+| [flows/shares.md](flows/shares.md) | public share links: management API, modes, target binding, validity check (diagram), password unlock cookie, download and upload limits, close folder, who has access (listing marks, access panel), grant presets |
 | [flows/uploads.md](flows/uploads.md) | upload from a device, from a URL, in batches; `send_as`, `on_conflict`, `encrypt`, progress, waiting and warning codes |

@@ -36,6 +36,9 @@ from .settings import (
     UploadSettingsServiceRead,
 )
 from .share import (
+    AccessEntryServiceRead,
+    AccessServiceRead,
+    AccessUserServiceRead,
     PublicFileServiceRead,
     PublicFolderServiceRead,
     PublicListingServiceRead,
@@ -153,6 +156,9 @@ __all__ = [
     "PublicFileServiceRead",
     "PublicFolderServiceRead",
     "PublicListingServiceRead",
+    "AccessEntryServiceRead",
+    "AccessServiceRead",
+    "AccessUserServiceRead",
     "PublicShareServiceRead",
     "ShareCloseServiceRead",
     "ShareCreatedServiceRead",

@@ -40,6 +40,8 @@ recursive: first the messages in Telegram (in batches of 100), then the DB rows.
 }
 ```
 
+- Folders and files carry `access` (`{"people", "links"}` with `self`/`inside`/`null`) for the storage owner, admin and
+  root, `null` for everyone else: what is shared on or below the item (flows/shares.md, "Who has access").
 - `items` holds folders (`type: "folder"`) and files (`type: "file"`) in one feed in sort order; `next_cursor` is
   `null` on the last page. `total_folders` is how many subfolders are visible (all pages), `direct_files` how many
   files are directly in the folder (0 if the folder is visible only as a path to a grant); `total_files` and `size` are as before, the whole

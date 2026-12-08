@@ -76,8 +76,12 @@ def can_see_storage(actor: Actor, storage_id: UUID) -> bool:
     )
 
 
+def manages(actor: Actor, storage_id: UUID) -> bool:
+    return actor.is_admin or storage_id in actor.owned
+
+
 def require_owner(actor: Actor, storage_id: UUID) -> None:
-    if not (actor.is_admin or storage_id in actor.owned):
+    if not manages(actor, storage_id):
         raise ForbiddenError(
             "only the owner of the storage, admin and root can do this"
         )

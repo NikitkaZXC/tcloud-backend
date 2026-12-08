@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from src.application.schemas.file import FileServiceRead
+from src.application.schemas.share import AccessServiceRead
 from src.infrastructure.database.models import FolderDB
 from src.utilities.parsers import join_path
 
@@ -34,10 +35,12 @@ class FolderSizeServiceRead(FolderServiceRead):
 
 class FolderEntryServiceRead(FolderSizeServiceRead):
     type: Literal["folder"] = "folder"
+    access: AccessServiceRead | None = None
 
 
 class FileEntryServiceRead(FileServiceRead):
     type: Literal["file"] = "file"
+    access: AccessServiceRead | None = None
 
 
 class FolderListingServiceCreate(BaseModel):

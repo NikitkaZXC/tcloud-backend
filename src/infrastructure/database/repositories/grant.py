@@ -28,6 +28,16 @@ class GrantRepository:
         )
         return [(grant, login) for grant, login in result.all()]
 
+    async def get_targets(
+        self, storage_ids: list[UUID]
+    ) -> list[tuple[UUID, str, bool]]:
+        result = await self._session.execute(
+            select(
+                FolderGrantDB.storage_id, FolderGrantDB.path, FolderGrantDB.recursive
+            ).where(FolderGrantDB.storage_id.in_(storage_ids))
+        )
+        return [tuple(row) for row in result.all()]
+
     async def get_by_id(self, grant_id: UUID) -> FolderGrantDB | None:
         return await self._session.get(FolderGrantDB, grant_id, populate_existing=True)
 

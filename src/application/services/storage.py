@@ -26,9 +26,11 @@ from src.application.schemas import (
 )
 from src.application.services.access import (
     can_see_storage,
+    manages,
     read_scopes,
     require_owner,
 )
+from src.application.services.exposure import exposure, folder_mark
 from src.application.services.temp import temp_path, write_body
 from src.config import settings
 from src.infrastructure.background import AppRuntime
@@ -159,9 +161,19 @@ class StorageService:
         stats = await self._repo.get_stats(
             [storage.id for storage in storages], read_scopes(actor)
         )
+        managed = [storage.id for storage in storages if manages(actor, storage.id)]
+        points = await exposure(self._session, managed) if managed else {}
         return [
             StorageServiceRead.from_db(
                 storage, infos.get(storage.tg_chat_id), *stats.get(storage.id, NO_STATS)
+            ).model_copy(
+                update={
+                    "access": (
+                        folder_mark(points[storage.id], "")
+                        if storage.id in managed
+                        else None
+                    )
+                }
             )
             for storage in storages
         ]
