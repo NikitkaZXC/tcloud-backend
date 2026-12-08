@@ -27,14 +27,17 @@
   reject pending users next to blocked ones, `user_auth.check_active`) until an admin or root approves it
   (flows/users.md, "Registration"). Logins are case-insensitive (`ux_users_login_lower`). Telegram sessions (`/api/telegram`) are root-only.
 - Registration abuse layers, cheapest first: a stateless proof-of-work challenge (HMAC-signed with a key derived from
-  `APP_SECRET_KEY`, single use in Redis), then the per-IP limit `REGISTER_IP`, then the system-wide cap on taken-login answers
-  `REGISTER_TAKEN`, then the DB-counted cap `APP_MAX_PENDING_USERS` (`503 registration_closed`, works without Redis), and only then argon2 and
-  the insert. A body without a valid proof-of-work never reaches the rate limits or the password hash.
-- Registration reveals whether a login is taken (`409 login_taken`, the owner's decision). Mitigations: the proof-of-work
-  per request, `REGISTER_IP`, and `REGISTER_TAKEN` (30 taken answers per hour for the whole system): once exceeded, **every**
-  registration answers `429 registration_throttled` with `Retry-After` before the login is looked up, until the window passes.
-  The trade-off: during such a pause honest users wait too, even with a free login. The password is hashed before the
-  lookup, so a taken and a free login take the same time. The configured `ROOT_LOGIN` (any case) always answers `login_taken`.
+  `APP_SECRET_KEY`, single use in Redis), then the per-IP limit `REGISTER_IP`, then the DB-counted cap
+  `APP_MAX_PENDING_USERS` (works without Redis), argon2 and the insert. A body without a valid proof-of-work never
+  reaches the rate limits or the password hash.
+- Registration does not reveal whether a login exists: a new login, a login of any existing account (any role or state,
+  pending ones included, the configured `ROOT_LOGIN` in any case) and a full pending queue all answer the same
+  `202 {"status": "pending"}`. Every path consumes the proof-of-work, counts pending users, runs argon2 and looks the login
+  up; only a new login is inserted (a taken one changes nothing, a pending user's password is never overwritten; the
+  reason is logged server-side). The residual difference is one `INSERT` + commit (well under a millisecond next to
+  argon2). The person registering learns nothing until an admin approves and they can sign in.
+- Sign-in answers `401 invalid_credentials` for a wrong password whatever the account state (unknown, blocked,
+  pending): `403 user_pending` comes only after the right password, and unknown logins lock like real ones.
 - Sign-in is limited per IP and per login (rate limiting, below) on top of the account lockout.
 - Account lockout: after `JWT_MAX_FAILED_LOGINS` (5) wrong passwords in a row, sign-in to that account is closed for
   `JWT_LOCK_MINUTES` (15) min (`429 account_locked`) from any IP, the owner's included. Cookies and
@@ -80,7 +83,6 @@
 | `SIGNIN_LOGIN` | 10 / 900 s | login | `POST /api/auth/signin` (`RateLimiter.hit` from the body) |
 | `REGISTER_IP` | 5 / 3600 s | IP | `POST /api/auth/register`, checked after the proof-of-work (`RateLimiter.hit`) |
 | `REGISTER_CHALLENGE_IP` | 30 / 60 s | IP | `GET /api/auth/register/challenge` |
-| `REGISTER_TAKEN` | 30 / 3600 s | the whole system | `POST /api/auth/register` answers `409 login_taken`: over the limit every registration gets `429 registration_throttled` (above) |
 | `REFRESH_IP` | 60 / 60 s | IP | `POST /api/auth/refresh`, `POST /api/auth/logout` (separate counters) |
 | `HEALTH_IP` | 120 / 60 s | IP | `GET /api/health` |
 | `TELEGRAM_LOGIN_USER` | 10 / 600 s | user | `POST /api/telegram/{session}/qr`, `/code`, `/sign-in`, `/password` |
