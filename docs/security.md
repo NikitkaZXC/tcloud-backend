@@ -9,6 +9,19 @@
   `cryptography` objects, not PEM strings): signing a token at sign-in and refresh takes ~0.8 ms instead of ~72 ms, verifying ~83 µs
   instead of ~100 µs. New keys are picked up by a restart.
 - Rights are checked on every request against the DB (role, blocking, folder grants), not from the token contents.
+- Default deny (flows/users.md "Folder grants"): a `user` reaches a storage only as its owner, through a grant covering
+  the path (recursive = folder and below, otherwise only the files directly in it; whole-segment prefix matching) or
+  through a valid public link; admins and root see everything; a storage whose owner was deleted (`owner_id NULL`) is
+  admin-only; a demoted admin keeps only grants, a pending or blocked user nothing; an API key acts exactly as its user.
+  Files the caller cannot read answer `404 file_not_found` like unknown ids; path and storage checks run before any
+  lookup and answer `403` for unknown and foreign alike, so neither leaks existence. Regression tests:
+  `tests/api/test_default_deny.py`, `tests/api/test_ownership.py`, `tests/api/test_isolation_*.py`. Workers re-read the
+  task user's current rights (`user_auth.current_actor`): an upload checks `upload` (+ `delete` for `replace`) right
+  before it writes to Telegram and fails with `forbidden` otherwise, an archive keeps only files the user can still read
+  (others count as missing), and a missing, blocked or pending user fails the task. Task views (`GET /api/tasks/{id}`,
+  `?ids=`, batches) drop the `file` block when the caller can no longer see that file. `GET /api/shares` lists only the
+  caller's links on storages they still manage. Known limits: a finished archive stays downloadable by its builder
+  until `UPLOAD_ARCHIVE_TTL`; an upload-only grantee learns that a name exists from `409 conflict` (by design: a drop box must report name clashes).
 - Self-registration (`POST /api/auth/register`) is always on and approval-gated: a new account is a `user` with
   `pending=true` and no rights, it cannot sign in (`403 user_pending` after the right password; token, refresh and API key checks
   reject pending users next to blocked ones, `user_auth.check_active`) until an admin or root approves it

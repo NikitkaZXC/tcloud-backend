@@ -31,6 +31,10 @@ Redis (`archives`), the `TaskSweeper` cleanup leaves them until then and deletes
 the archiver (`ArchiveWriter.abort`) before the file is closed, so `ZipFile`/`TarFile` do not try to write the central directory into
 an already closed file during garbage collection.
 
+Workers act with the task user's rights at run time, not at queue time (`user_auth.current_actor`, docs/security.md):
+the `sending` step re-checks `upload` (and `delete` for `replace`) before writing to Telegram, an archive build keeps only
+files the user can still read, and a deleted, blocked or pending user fails the task.
+
 ## Preview backfill
 
 `POST /api/files/previews/backfill` (root only, `202 {"status": "queued"}`; with root's `uploads.previews` setting off,

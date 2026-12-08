@@ -13,7 +13,7 @@ target are allowed, each with an optional `label`, and each is revoked on its ow
 | Method and path | What |
 |---|---|
 | `POST /api/shares` | create: `{"path": "tcloud/<storage>[/folder]"}` or `{"file_id": "<uuid>"}` (exactly one), `can_read` (default `true`), `can_upload` (default `false`), optional `label`, `password`, `expires_at` (aware ISO datetime in the future), `max_file_size`, `max_upload_bytes` → `201` with the link and **`token` and `url` (`/s/<token>`), shown only here** |
-| `GET /api/shares` | links the caller created |
+| `GET /api/shares` | links the caller created on storages they still manage (a demoted creator no longer sees them) |
 | `GET /api/storages/{id}/shares?path=&file_id=` | links of a storage (owner, admin); `path` keeps the links whose target is exactly that folder (the storage path = storage links), `file_id` the links of that file |
 | `GET /api/storages/{id}/access?path=` | who can open the storage or folder: grants and active links on it, below it and above it ("Who has access") |
 | `PATCH /api/shares/{id}` | change `label`, `password` (`null` removes it), `expires_at`, `max_file_size`, `max_upload_bytes`; mode and target are fixed |
