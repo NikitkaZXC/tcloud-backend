@@ -17,6 +17,7 @@ from src.application.exception import (
     ShareForbiddenError,
     ShareLinkNotFoundError,
     ShareModeError,
+    ShareNotAllowedError,
     ShareNotFoundError,
     SharePasswordInvalidError,
     SharePasswordRequiredError,
@@ -166,6 +167,7 @@ class ShareService:
         storage_id, _, folder_id, file_id = await self._target(
             actor, data.path, data.file_id
         )
+        self._require_sharing(actor)
         if file_id and data.can_upload:
             raise ShareModeError("a link to a file can only be a view link")
         token = secrets.token_urlsafe(32)
@@ -196,6 +198,13 @@ class ShareService:
         return ShareCreatedServiceRead(
             **read.model_dump(), token=token, url=f"/s/{token}"
         )
+
+    @staticmethod
+    def _require_sharing(actor: Actor) -> None:
+        if not actor.may_share:
+            raise ShareNotAllowedError(
+                "your account may not create public links, ask an admin"
+            )
 
     async def storage_links(
         self,
@@ -238,6 +247,7 @@ class ShareService:
         self, actor: Actor, link_id: UUID, data: ShareServiceUpdate
     ) -> ShareServiceRead:
         link = await self._managed(actor, link_id)
+        self._require_sharing(actor)
         values = data.model_dump(exclude_unset=True)
         if "password" in values:
             password = values.pop("password")

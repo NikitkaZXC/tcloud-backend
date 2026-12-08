@@ -185,11 +185,14 @@ class UserService:
             raise await self._taken(login) from None
         logger.info("User {} registered and waits for approval", user.id)
 
-    async def approve(self, actor: Actor, user_id: UUID) -> UserServiceRead:
+    async def approve(
+        self, actor: Actor, user_id: UUID, can_share: bool = False
+    ) -> UserServiceRead:
         user = await self.get_manageable(actor, user_id)
         if not user.pending:
             raise UserNotPendingError("user is not waiting for approval")
         user.pending = False
+        user.can_share = can_share
         await self._session.commit()
         logger.info("User {} approved by {}", user.id, actor.user_id)
         return UserServiceRead.from_db(await self.get_db(user.id))
@@ -205,6 +208,8 @@ class UserService:
         revoke = keys = False
         if data.role is not None and data.role != user.role:
             user.role, revoke, keys = data.role, True, True
+        if data.can_share is not None:
+            user.can_share = data.can_share
         if data.blocked is not None:
             user.blocked = data.blocked
             revoke = revoke or data.blocked

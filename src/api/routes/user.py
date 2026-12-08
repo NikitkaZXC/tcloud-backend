@@ -10,6 +10,7 @@ from src.api.schemas import (
     GrantCreate,
     GrantResponse,
     MeResponse,
+    UserApprove,
     UserCreate,
     UserResponse,
     UserSessionResponse,
@@ -118,6 +119,7 @@ async def update_user(
         UserServiceUpdate(
             role=data.role,
             blocked=data.blocked,
+            can_share=data.can_share,
             password=data.password.get_secret_value() if data.password else None,
         ),
     )
@@ -131,10 +133,11 @@ async def update_user(
 )
 async def approve_user(
     user_id: UUID,
+    data: UserApprove | None = None,
     actor: Actor = Depends(get_actor),
     user_service: UserService = Depends(get_service_user),
 ) -> UserResponse:
-    return await user_service.approve(actor, user_id)
+    return await user_service.approve(actor, user_id, data.can_share if data else False)
 
 
 @router.delete(

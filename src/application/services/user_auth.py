@@ -291,6 +291,7 @@ class UserAuthService:
             jti=jti,
             grants=[GrantServiceRead.from_db(grant) for grant in grants],
             owned=owned,
+            can_share=user.can_share,
             settings=stored,
         )
 

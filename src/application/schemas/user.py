@@ -66,11 +66,16 @@ class Actor(BaseModel):
     jti: UUID | None = None
     grants: list[GrantServiceRead] = []
     owned: list[UUID] = []
+    can_share: bool = False
     settings: SettingsServiceRead = Field(default_factory=SettingsServiceRead)
 
     @property
     def is_admin(self) -> bool:
         return self.role in (UserRole.ROOT, UserRole.ADMIN)
+
+    @property
+    def may_share(self) -> bool:
+        return self.is_admin or self.can_share
 
 
 class UserServiceRead(BaseModel):
@@ -79,6 +84,7 @@ class UserServiceRead(BaseModel):
     role: UserRole
     blocked: bool
     pending: bool
+    can_share: bool
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime
@@ -97,6 +103,7 @@ class UserServiceCreate(BaseModel):
 class UserServiceUpdate(BaseModel):
     role: UserRole | None = None
     blocked: bool | None = None
+    can_share: bool | None = None
     password: str | None = None
 
 
