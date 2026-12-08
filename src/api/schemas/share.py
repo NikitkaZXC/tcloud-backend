@@ -17,7 +17,8 @@ from src.application.schemas import (
 from src.utilities.formatters import FileSize, TcloudPath
 
 ShareLabel = Annotated[str, Field(min_length=1, max_length=200)]
-SharePassword = Annotated[str, Field(min_length=1, max_length=256)]
+SharePassword = Annotated[str, Field(min_length=8, max_length=256)]
+UnlockPassword = Annotated[str, Field(min_length=1, max_length=256)]
 
 
 class ShareLimits(RequestBody):
@@ -60,7 +61,7 @@ class ShareClose(ShareTarget):
 
 
 class ShareUnlock(RequestBody):
-    password: SharePassword
+    password: UnlockPassword
 
 
 class ShareResponse(ShareServiceRead):

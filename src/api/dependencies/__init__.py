@@ -6,6 +6,7 @@ from .rate_limit import (
     rate_limit_api,
     rate_limit_by_ip,
     rate_limit_by_user,
+    rate_limit_telegram_write,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "rate_limit_api",
     "rate_limit_by_ip",
     "rate_limit_by_user",
+    "rate_limit_telegram_write",
 ]

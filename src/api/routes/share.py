@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID
 
@@ -36,6 +37,7 @@ from src.api.schemas import (
     ShareUpdate,
     ShareUploadResponse,
 )
+from src.application.exception import RateLimitedError, SharePasswordInvalidError
 from src.application.factory import get_runtime, get_service_file, get_service_share
 from src.application.schemas import (
     Actor,
@@ -48,6 +50,8 @@ from src.application.services.file import file_tag
 from src.application.services.share import Share, token_hash
 from src.config import settings
 from src.infrastructure.background import AppRuntime
+from src.infrastructure.cache import TaskStore
+from src.infrastructure.cache.tasks import ACTIVITY_TTL
 from src.utilities.formatters import FileSize
 
 UNLOCK_COOKIE = "share_unlock"
@@ -62,6 +66,26 @@ public_router = APIRouter(
 )
 
 Token = Annotated[str, Path(min_length=1, max_length=128)]
+
+
+async def stream_slot(runtime: AppRuntime, share: Share) -> str:
+    member = await runtime.store.take_share_slot(
+        share.link.id, settings.rate_limit.SHARE_LINK_STREAMS
+    )
+    if member is None:
+        raise RateLimitedError(
+            "too many downloads of this link at once, retry in a few seconds",
+            retry_after=ACTIVITY_TTL,
+        )
+    return member
+
+
+async def slotted(
+    body: AsyncIterator[bytes], store: TaskStore, link_id: UUID, member: str
+) -> AsyncIterator[bytes]:
+    async with store.share_slot(link_id, member):
+        async for chunk in body:
+            yield chunk
 
 
 @router.post(
@@ -191,15 +215,24 @@ async def unlock_share(
     limiter: RateLimiter = Depends(get_rate_limiter),
     share_service: ShareService = Depends(get_service_share),
 ) -> None:
-    await limiter.hit(
-        "share_unlock", f"ip:{client_ip(request)}", settings.rate_limit.SHARE_UNLOCK_IP
+    ip = client_ip(request)
+    await limiter.hit("share_unlock", f"ip:{ip}", settings.rate_limit.SHARE_UNLOCK_IP)
+    by_ip, by_link = (
+        f"share_unlock_fail:ip:{ip}",
+        f"share_unlock_fail:link:{token_hash(token)}",
     )
-    await limiter.hit(
-        "share_unlock",
-        f"link:{token_hash(token)}",
-        settings.rate_limit.SHARE_UNLOCK_LINK,
-    )
-    value, max_age = await share_service.unlock(token, data.password)
+    await limiter.wait(by_ip, by_link)
+    try:
+        value, max_age = await share_service.unlock(token, data.password)
+    except SharePasswordInvalidError:
+        await limiter.back_off(
+            settings.rate_limit.SHARE_UNLOCK_FREE,
+            {
+                by_ip: settings.rate_limit.SHARE_UNLOCK_IP_MAX_DELAY,
+                by_link: settings.rate_limit.SHARE_UNLOCK_LINK_MAX_DELAY,
+            },
+        )
+        raise
     response.set_cookie(
         key=UNLOCK_COOKIE,
         value=value,
@@ -247,18 +280,27 @@ async def download_public_file(
     file_service: FileService = Depends(get_service_file),
     runtime: AppRuntime = Depends(get_runtime),
 ) -> Response:
-    file, chat_id, media = await share_service.open_download(
-        share, file_id, if_none_match
-    )
-    if media is None:
-        return Response(
-            status_code=status.HTTP_304_NOT_MODIFIED,
-            headers={"ETag": file_tag(file), "Cache-Control": PUBLIC_CACHE},
+    store, link_id = runtime.store, share.link.id
+    member = await stream_slot(runtime, share)
+    try:
+        file, chat_id, media = await share_service.open_download(
+            share, file_id, if_none_match
         )
-    start, end, ranged = requested_range(file, range_header, if_range)
-    return stream_file(
+        if media is None:
+            await store.drop_share_slot(link_id, member)
+            return Response(
+                status_code=status.HTTP_304_NOT_MODIFIED,
+                headers={"ETag": file_tag(file), "Cache-Control": PUBLIC_CACHE},
+            )
+        start, end, ranged = requested_range(file, range_header, if_range)
+    except BaseException:
+        await store.drop_share_slot(link_id, member)
+        raise
+    response = stream_file(
         file_service, runtime, file, chat_id, media, start, end, ranged, PUBLIC_CACHE
     )
+    response.body_iterator = slotted(response.body_iterator, store, link_id, member)
+    return response
 
 
 @public_router.get(
@@ -274,8 +316,11 @@ async def get_public_thumbnail(
     if_none_match: str | None = Header(None, alias="if-none-match"),
     share: Share = Depends(get_share),
     share_service: ShareService = Depends(get_service_share),
+    runtime: AppRuntime = Depends(get_runtime),
 ) -> Response:
-    tag, data = await share_service.thumbnail(share, file_id, if_none_match)
+    member = await stream_slot(runtime, share)
+    async with runtime.store.share_slot(share.link.id, member):
+        tag, data = await share_service.thumbnail(share, file_id, if_none_match)
     headers = {
         "ETag": tag,
         "Cache-Control": PUBLIC_CACHE,

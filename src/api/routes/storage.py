@@ -2,7 +2,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Request, Response, status
 
-from src.api.dependencies import get_actor, rate_limit_by_user
+from src.api.dependencies import (
+    get_actor,
+    rate_limit_by_user,
+    rate_limit_telegram_write,
+)
 from src.api.schemas import (
     StorageActivityResponse,
     StorageCreate,
@@ -88,6 +92,7 @@ async def get_storage(
 
 
 @router.patch(
+    dependencies=[Depends(rate_limit_telegram_write)],
     path="/{storage_id}",
     name="storages:update",
     summary="Rename a storage or change its description in Telegram",
@@ -104,6 +109,7 @@ async def update_storage(
 
 
 @router.delete(
+    dependencies=[Depends(rate_limit_telegram_write)],
     path="/{storage_id}",
     name="storages:delete",
     summary="Delete a storage with its files: the channel too, unless keep_channel",
@@ -119,6 +125,7 @@ async def delete_storage(
 
 
 @router.put(
+    dependencies=[Depends(rate_limit_telegram_write)],
     path="/{storage_id}/photo",
     name="storages:set-photo",
     summary="Set the channel photo (request body is the image)",
@@ -134,6 +141,7 @@ async def set_photo(
 
 
 @router.delete(
+    dependencies=[Depends(rate_limit_telegram_write)],
     path="/{storage_id}/photo",
     name="storages:delete-photo",
     summary="Remove the channel photo",

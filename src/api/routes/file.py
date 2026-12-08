@@ -5,7 +5,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, Query, status
 from fastapi.responses import Response, StreamingResponse
 
-from src.api.dependencies import get_actor, get_root, rate_limit_by_user
+from src.api.dependencies import (
+    get_actor,
+    get_root,
+    rate_limit_by_user,
+    rate_limit_telegram_write,
+)
 from src.api.schemas import (
     ActivityResponse,
     FileResponse,
@@ -258,6 +263,7 @@ async def clear_previews(
 
 
 @router.delete(
+    dependencies=[Depends(rate_limit_telegram_write)],
     path="/{file_id}",
     name="files:delete",
     summary="Delete the file from Telegram and the database",

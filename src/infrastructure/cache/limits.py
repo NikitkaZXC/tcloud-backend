@@ -61,3 +61,13 @@ class RateLimitStore:
         await self._redis.delete(counter)
         await self._redis.set(f"{counter}:lock", 1, ex=lock)
         return True
+
+    async def backoff(self, key: str, free: int, cap: int, ttl: int) -> int:
+        counter = f"{self._prefix}:{key}"
+        failed = await self._redis.incr(counter)
+        await self._redis.expire(counter, ttl)
+        if failed <= free:
+            return 0
+        delay = min(2 ** (failed - free), cap)
+        await self._redis.set(f"{counter}:lock", 1, ex=delay)
+        return delay
