@@ -25,6 +25,11 @@ async def pair(client, make_user, anonymous):
     alice = await make_user("alice")
     bob = await make_user("bob")
     carol = await make_user("carol")
+    for sharer in (alice, bob):
+        allowed = await client.patch(
+            f"/users/{sharer.user_id}", json={"can_share": True}
+        )
+        assert allowed.status_code == 200, allowed.text
     mine = (await alice.post("/storages", json={"name": "Alice"})).json()
     theirs = (await bob.post("/storages", json={"name": "Bob"})).json()
     files = {}

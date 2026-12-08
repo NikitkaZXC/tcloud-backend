@@ -12,6 +12,8 @@ async def tree(client, make_user):
     owner = await make_user("owner")
     friend = await make_user("friend")
     stranger = await make_user("stranger")
+    allowed = await client.patch(f"/users/{owner.user_id}", json={"can_share": True})
+    assert allowed.status_code == 200, allowed.text
     storage = (await owner.post("/storages", json={"name": "Tree"})).json()
     files = {}
     for name in ("docs/sub/deep/a.txt", "docsx/b.txt", "top.txt", "plain/c.txt"):
