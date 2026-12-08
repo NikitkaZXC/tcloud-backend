@@ -194,6 +194,7 @@ async def telegram_ready(client, storage, telegram, *, claimed: bool) -> dict:
             "priority": "normal",
             "priority_level": 5,
             "path": target,
+            "user_id": (await client.get("/users/me")).json()["id"],
             "bytes_done": 0,
             "bytes_total": len(data),
             "error": None,

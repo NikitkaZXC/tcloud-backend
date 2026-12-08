@@ -17,13 +17,14 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from src.config import settings
 from src.infrastructure.background import app
 from src.infrastructure.cache import TaskStore, create_redis
-from src.infrastructure.database.models import FileDB, StorageDB
-from src.infrastructure.enums import TaskPriority, UploadQueue
+from src.infrastructure.database.models import FileDB, StorageDB, UserDB
+from src.infrastructure.enums import TaskPriority, UploadQueue, UserRole
 from src.utilities.parsers import join_path
 from tests.factories import make_image
 
 ROOT = Path(__file__).resolve().parents[2]
 TIMEOUT = 60
+OWNERS = {}
 
 
 class Workers:
@@ -120,9 +121,13 @@ def store(redis) -> TaskStore:
 async def storage_id(engine):
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as session:
-        storage = StorageDB(tg_chat_id=-100_777)
+        owner = UserDB(login="e2e-owner", password_hash="x", role=UserRole.USER)
+        session.add(owner)
+        await session.flush()
+        storage = StorageDB(tg_chat_id=-100_777, owner_id=owner.id)
         session.add(storage)
         await session.commit()
+        OWNERS[storage.id] = owner.id
         return storage.id
 
 
@@ -154,6 +159,7 @@ async def queue_task(
             "priority": priority,
             "priority_level": priority.level,
             "path": target,
+            "user_id": OWNERS[storage_id],
             "bytes_done": 0,
             "bytes_total": len(data),
             "error": None,

@@ -14,10 +14,12 @@ from loguru import logger
 
 from src.application.exception import PathConflictError, TaskCancelledError
 from src.application.schemas import SKIPPED, caption_token, task_warning
+from src.application.services.access import require_upload, visible
 from src.application.services.archive import build_archive
 from src.application.services.file import layout
 from src.application.services.storage import root_settings
 from src.application.services.temp import remove_task_files, temp_path
+from src.application.services.user_auth import current_actor
 from src.application.services.webhook import notify
 from src.config import settings
 from src.infrastructure.background import QueueUnavailableError, WorkerRuntime, enqueue
@@ -535,6 +537,9 @@ class UploadPipeline:
         await self.step(task, TaskStep.SENDING, task.get("bytes_total"))
         prepared = task["prepared"]
         on_conflict = task["params"]["on_conflict"]
+        async with self._runtime.session_factory() as session:
+            actor = await current_actor(session, UUID(task["user_id"]))
+        require_upload(actor, task["path"], on_conflict)
         storage_id, folder, name = split_file(task["path"])
         existing, chat_id, old_messages = await self._location(storage_id, folder, name)
         telegram = await self._runtime.telegram()
@@ -791,9 +796,16 @@ class UploadPipeline:
             task, TaskStage.ARCHIVING, task["bytes_total"], step=TaskStep.ARCHIVING
         )
         async with self._runtime.session_factory() as session:
-            found = await FileRepository(session).get_many_with_chat(
-                [UUID(file_id) for file_id in params["file_ids"]]
-            )
+            actor = await current_actor(session, UUID(task["user_id"]))
+            found = {
+                file_id: row
+                for file_id, row in (
+                    await FileRepository(session).get_many_with_chat(
+                        [UUID(file_id) for file_id in params["file_ids"]]
+                    )
+                ).items()
+                if visible(actor, row[0])
+            }
             storage = await StorageRepository(session).get_by_id(
                 UUID(params["storage_id"])
             )

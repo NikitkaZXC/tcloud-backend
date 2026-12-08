@@ -2,7 +2,9 @@ from uuid import UUID
 
 from src.application.exception import ForbiddenError
 from src.application.schemas import Actor, GrantServiceRead
+from src.infrastructure.database.models import FileDB
 from src.infrastructure.enums import Permission, UserRole
+from src.utilities.parsers import split_file
 
 
 def covers(
@@ -30,6 +32,15 @@ def allowed(
         covers(grant, storage_id, folder, subtree)
         and getattr(grant, f"can_{permission}")
         for grant in actor.grants
+    )
+
+
+def visible(
+    actor: Actor, file: FileDB, permission: Permission = Permission.READ
+) -> bool:
+    return any(
+        allowed(actor, file.storage_id, file.folder_path, wanted)
+        for wanted in {Permission.READ, permission}
     )
 
 
@@ -66,6 +77,13 @@ def require(
 ) -> None:
     if not allowed(actor, storage_id, folder, permission, subtree):
         raise ForbiddenError(f"no {permission} access to this folder")
+
+
+def require_upload(actor: Actor, path: str, on_conflict: str) -> None:
+    storage_id, folder, _ = split_file(path)
+    require(actor, storage_id, folder, Permission.UPLOAD)
+    if on_conflict == "replace":
+        require(actor, storage_id, folder, Permission.DELETE)
 
 
 def can_see_storage(actor: Actor, storage_id: UUID) -> bool:

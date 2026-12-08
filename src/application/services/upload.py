@@ -39,7 +39,7 @@ from src.application.schemas import (
     UploadServiceCreate,
     UploadSessionServiceRead,
 )
-from src.application.services.access import allowed, require
+from src.application.services.access import allowed, require_upload
 from src.application.services.storage import StorageService, root_settings
 from src.application.services.task import TaskService
 from src.application.services.temp import (
@@ -166,10 +166,7 @@ class UploadService:
 
     @staticmethod
     def _check_access(actor: Actor, path: str, on_conflict: str) -> None:
-        storage_id, folder, _ = split_file(path)
-        require(actor, storage_id, folder, Permission.UPLOAD)
-        if on_conflict == "replace":
-            require(actor, storage_id, folder, Permission.DELETE)
+        require_upload(actor, path, on_conflict)
 
     async def _new_task(
         self, actor: Actor, data: UploadServiceCreate, batch_id: UUID | None

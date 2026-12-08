@@ -249,7 +249,20 @@ What a `user` sees:
 - Upload tasks (`/api/tasks/...`) show only their own: other people's answer `404 task_not_found`. `user_id` is stored in
   the task in Redis. A retry (`retry`) checks the grants again. Admin and root see all tasks.
 
-No access → `403 forbidden`. Not signed in → `401 unauthorized` / `token_invalid` / `token_expired`.
+Default deny: nothing in a storage is reachable for a `user` without ownership, a grant covering the path or a valid
+public link (flows/shares.md). Answers without access:
+
+- A file by id (`GET /api/files/{id}`, `/download`, `/thumb`, `DELETE`, a file in `POST /api/folders/archive/selection`,
+  `file_id` in `POST /api/shares` and `/api/shares/close`) the caller cannot read → `404 file_not_found`, the same as an
+  unknown id, so file ids do not reveal that a file exists (`access.visible`; a grant with the right in question but
+  without `can_read`, e.g. delete-only, still sees it). Visible but not allowed (a reader deleting) → `403 forbidden`.
+- Paths (listing, by-path, search/activity scopes, uploads, folder create/delete, archives) → `403 forbidden`, checked
+  before any lookup, so an unknown folder, an unknown storage and a foreign one answer the same.
+- Storages (`GET/PATCH/DELETE /api/storages/{id}`, photo, grants, shares, access) → `403 forbidden` for unknown and
+  foreign alike; lists (`GET /api/storages`, `/storages/activity`, search, `/files/search/mimes`, `/files/activity`)
+  simply leave out what the caller cannot read.
+
+Not signed in → `401 unauthorized` / `token_invalid` / `token_expired`.
 
 The checks are in `src/application/services/access.py` (`allowed`, `leads_to_grant`, `require`), called by the services of storages,
 folders, files, uploads and tasks. The request user is an `Actor` (`get_actor` in `src/api/dependencies/auth.py`).

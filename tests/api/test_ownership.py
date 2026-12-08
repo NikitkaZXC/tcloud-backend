@@ -121,15 +121,28 @@ READS = [
         FULL,
         200,
     ),
-    ("granted file", lambda w: ("GET", f"/files/{w.docs}"), FULL | {"reader"}, 200),
-    ("secret file", lambda w: ("GET", f"/files/{w.secret}"), FULL, 200),
+    (
+        "granted file",
+        lambda w: ("GET", f"/files/{w.docs}"),
+        FULL | {"reader"},
+        200,
+        404,
+    ),
+    ("secret file", lambda w: ("GET", f"/files/{w.secret}"), FULL, 200, 404),
     (
         "granted download",
         lambda w: ("GET", f"/files/{w.docs}/download"),
         FULL | {"reader"},
         200,
+        404,
     ),
-    ("secret download", lambda w: ("GET", f"/files/{w.secret}/download"), FULL, 200),
+    (
+        "secret download",
+        lambda w: ("GET", f"/files/{w.secret}/download"),
+        FULL,
+        200,
+        404,
+    ),
     (
         "secret by path",
         lambda w: ("GET", "/files/by-path", {"path": path(w.storage, "secret/b.pdf")}),
@@ -248,7 +261,10 @@ WRITES = {
 async def test_write_matrix(world, actor, op):
     response = await write(world, actor, op)
     allowed = FULL | {"reader"} if op == "archive" else FULL
-    assert response.status_code == expect(actor, allowed, WRITES[op]), response.text
+    denied = 404 if op in ("selection archive", "file delete") else 403
+    assert response.status_code == expect(
+        actor, allowed, WRITES[op], denied
+    ), response.text
     if op == "archive" and actor == "reader":
         assert response.json()["archive"]["files"] == 1
     if actor not in FULL:
@@ -401,7 +417,7 @@ async def test_owner_grant_rules(world, client, make_user, engine):
     assert (await owner.get("/telegram")).status_code == 403
     assert (await owner.post("/files/previews/backfill")).status_code == 403
     assert (await owner.delete(f"{url}/{listed[0]['id']}")).status_code == 204
-    assert (await reader.get(f"/files/{world.docs}")).status_code == 403
+    assert (await reader.get(f"/files/{world.docs}")).status_code == 404
 
 
 async def test_admin_task_still_sees_foreign_task(world):

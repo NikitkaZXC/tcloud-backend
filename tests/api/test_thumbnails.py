@@ -229,10 +229,10 @@ async def test_thumbnail_needs_read_access(client, storage, make_user):
     reader = await make_user("reader", "user", {"path": path(storage, "shared")})
     assert (await reader.get(f"/files/{shared['uuid']}/thumb")).status_code == 200
     response = await reader.get(f"/files/{hidden['uuid']}/thumb")
-    assert response.status_code == 403 and code(response) == "forbidden"
+    assert response.status_code == 404 and code(response) == "file_not_found"
     stranger = await make_user("stranger")
     response = await stranger.get(f"/files/{shared['uuid']}/thumb")
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 async def test_thumbnail_with_api_key(client, photo):
