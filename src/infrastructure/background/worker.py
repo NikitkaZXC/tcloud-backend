@@ -15,10 +15,14 @@ PROBE_TIMEOUT = 10
 
 class WorkerRuntime:
     def __init__(
-        self, telegram: Callable[[], object], scanner: Callable[[], object]
+        self,
+        telegram: Callable[[], object],
+        scanner: Callable[[], object],
+        torrent: Callable[[], object] = lambda: None,
     ) -> None:
         self._make_telegram = telegram
         self._make_scanner = scanner
+        self._make_torrent = torrent
         self._guard = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._telegram = None
@@ -29,6 +33,7 @@ class WorkerRuntime:
         self.session_factory: async_sessionmaker | None = None
         self.store: TaskStore | None = None
         self.scanner = None
+        self.torrent = None
         self.disk = DiskBudget(
             settings.upload.TMP_DIR, settings.upload.MIN_FREE_DISK_MB * MiB
         )
@@ -61,6 +66,7 @@ class WorkerRuntime:
             self.store = TaskStore(self._redis)
             self.disk.store = self.store
             self.scanner = self._make_scanner()
+            self.torrent = self._make_torrent()
             self.handoff_lock = asyncio.Lock()
         return await coroutine
 
@@ -109,6 +115,8 @@ class WorkerRuntime:
         await self.drain()
         if self._telegram:
             await self._telegram.stop()
+        if self.torrent:
+            await self.torrent.close()
         if self._redis:
             await self._redis.aclose()
         if self.engine:
@@ -123,3 +131,4 @@ class WorkerRuntime:
         loop.call_soon_threadsafe(loop.stop)
         self._telegram = self._telegram_lock = self._redis = None
         self.engine = self.session_factory = self.store = self.scanner = None
+        self.torrent = None

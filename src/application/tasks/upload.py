@@ -16,6 +16,7 @@ from src.infrastructure.integrations import (
     create_telegram,
     session_exists,
 )
+from src.infrastructure.integrations.torrent import create_torrent
 
 
 def _telegram() -> TelegramClient:
@@ -26,7 +27,9 @@ def _telegram() -> TelegramClient:
     return create_telegram(TelegramSession.UPLOAD, receive_updates=False)
 
 
-runtime = WorkerRuntime(telegram=_telegram, scanner=create_scanner)
+runtime = WorkerRuntime(
+    telegram=_telegram, scanner=create_scanner, torrent=create_torrent
+)
 heartbeat = Heartbeat()
 
 

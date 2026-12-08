@@ -35,6 +35,8 @@ class TaskStep(StrEnum):
     SENDING = "sending"
     FINISHING = "finishing"
     ARCHIVING = "archiving"
+    FETCHING_METADATA = "fetching_metadata"
+    CHOOSING_FILES = "choosing_files"
 
     @classmethod
     def measured(cls) -> tuple["TaskStep", ...]:
@@ -52,6 +54,7 @@ class TaskSource(StrEnum):
     DEVICE = "device"
     URL = "url"
     ARCHIVE = "archive"
+    TORRENT = "torrent"
 
 
 class TaskPriority(StrEnum):

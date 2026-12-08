@@ -81,6 +81,7 @@ def test_only_body_streaming_routes_are_exempt():
     }
     assert exempt == {
         ("POST", "/api/uploads"),
+        ("POST", "/api/uploads/torrents/file"),
         ("PUT", "/api/uploads/sessions/{session_id}"),
         ("PUT", "/api/storages/{storage_id}/photo"),
         ("POST", "/api/public/shares/{token}/uploads"),

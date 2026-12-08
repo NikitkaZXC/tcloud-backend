@@ -33,6 +33,7 @@ from .settings import (
     InterfaceSettingsServiceRead,
     SettingsServiceRead,
     TelegramSettingsServiceRead,
+    TorrentSettingsServiceRead,
     UploadSettingsServiceRead,
 )
 from .share import (
@@ -74,6 +75,12 @@ from .task import (
     UploadSessionServiceRead,
     task_warning,
 )
+from .torrent import (
+    TorrentFileServiceRead,
+    TorrentServiceRead,
+    TorrentStartServiceCreate,
+    TorrentStartServiceRead,
+)
 from .user import (
     Actor,
     ApiKeyServiceRead,
@@ -89,6 +96,10 @@ from .user import (
 )
 
 __all__ = [
+    "TorrentFileServiceRead",
+    "TorrentServiceRead",
+    "TorrentStartServiceCreate",
+    "TorrentStartServiceRead",
     "ActivityDayServiceRead",
     "ActivityServiceRead",
     "FileSearchServiceCreate",
@@ -108,6 +119,7 @@ __all__ = [
     "InterfaceSettingsServiceRead",
     "SettingsServiceRead",
     "TelegramSettingsServiceRead",
+    "TorrentSettingsServiceRead",
     "UploadSettingsServiceRead",
     "BatchItemServiceRead",
     "BatchServiceRead",

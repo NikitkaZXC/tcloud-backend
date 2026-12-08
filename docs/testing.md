@@ -44,7 +44,7 @@
   `tests/unit/test_webhook.py` (one webhook in flight, retry with the fresh state), `tests/unit/test_telegram_client.py`
   (`TelegramClient` and `TelegramLogin` branches on a fake Telethon), `tests/unit/test_ci.py` (workflow token permissions and SHA pins).
 - `tests/fakes.py`: `FakeTelegram` (channels and messages in memory, delay, FloodWait, network failures, a counter of
-  concurrent sends) and `FakeScanner`. `tests/factories.py`: media samples (Pillow, ffmpeg lavfi).
+  concurrent sends), `FakeScanner` and `FakeTorrent` (aria2 RPC in memory: metadata, downloads written to the task dir, stall and error modes; `make_torrent`/`bencode` build `.torrent` files; `tests/api/test_torrents.py`, `tests/unit/test_torrent.py`). `tests/factories.py`: media samples (Pillow, ffmpeg lavfi).
 - Races: 100 parallel uploads with 2 worker-telegram threads, waiting in the `uploads.telegram` queue, the FloodWait pause,
   the path lock in Redis, partial task updates do not overwrite each other.
 

@@ -44,6 +44,7 @@ VIEW_FIELDS = (
     "warnings",
     "file_id",
     "archive",
+    "torrent",
     "created_at",
     "updated_at",
 )

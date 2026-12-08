@@ -8,6 +8,8 @@ from src.application.schemas import (
     TaskCountsServiceRead,
     TaskListServiceRead,
     TaskServiceRead,
+    TorrentServiceRead,
+    TorrentStartServiceRead,
     UploadSessionServiceRead,
 )
 from src.utilities.formatters import (
@@ -77,4 +79,28 @@ class TaskListResponse(TaskListServiceRead):
 
 
 class BatchResponse(BatchServiceRead):
+    pass
+
+
+class MagnetCreate(RequestBody):
+    magnet: str = Field(min_length=1, max_length=8192)
+
+
+class TorrentStart(RequestBody):
+    path: TcloudPath
+    files: list[int] | None = Field(None, min_length=1, max_length=10000)
+    send_as: SendAs | None = None
+    on_conflict: OnConflict | None = None
+    priority: Priority | None = None
+    allow_unscannable: bool | None = None
+    skip_scan: bool = False
+    encrypt: bool | None = None
+    callback_url: str | None = None
+
+
+class TorrentResponse(TorrentServiceRead):
+    pass
+
+
+class TorrentStartResponse(TorrentStartServiceRead):
     pass

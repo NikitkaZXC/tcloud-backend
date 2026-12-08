@@ -69,6 +69,7 @@ All endpoints are under `/api`. Auth is the `access` cookie or `X-API-Key`. The 
 | Folders | `GET\|POST\|DELETE /folders?path=`, `POST /folders/archive[/selection]` | listing, create, delete, archive |
 | Files | `GET /files/{id}`, `/files/{id}/download`, `/files/{id}/thumb`, `/files/search`, `DELETE /files/{id}` | metadata, download with `Range`, previews, search |
 | Uploads | `POST /uploads`, `/uploads/sessions`, `/uploads/from-url`, `/uploads/batch` | whole, chunked, from a URL, in batches |
+| Torrents | `POST /uploads/torrents`, `/uploads/torrents/file`, `GET /uploads/torrents/{id}`, `POST /uploads/torrents/{id}/start`, `DELETE /uploads/torrents/{id}` | magnet or `.torrent` → choose files → download into a folder ([docs/flows/torrents.md](docs/flows/torrents.md)) |
 | Tasks | `GET /tasks[/{id}]`, `POST /tasks/{id}/cancel\|priority\|retry`, `GET /tasks/{id}/archive` | status, control, finished archive |
 | Settings | `GET\|PATCH\|DELETE /account/settings`, `GET /account`, `GET /account/webhook-secret` | user settings, Telegram account info, webhook signing key |
 | Health | `GET /health` | DB, broker, workers, Telegram, ClamAV, Redis |

@@ -123,18 +123,33 @@ async def cancel_user_sessions(store: TaskStore, user_id: UUID) -> int:
 
 
 async def cancel_task(
-    store: TaskStore, task_id: UUID | str, spawn: Callable[[Coroutine], object]
+    store: TaskStore,
+    task_id: UUID | str,
+    spawn: Callable[[Coroutine], object] | None,
 ) -> str:
     result = await store.cancel(task_id)
     if result == "cancelled":
         task = await store.get(task_id)
         await store.release(task_id, task["path"])
         remove_task_files(task)
-        if task["params"].get("callback_url"):
+        await cancel_children(store, task, spawn)
+        if spawn and task["params"].get("callback_url"):
             notify(
                 spawn, store, session_factory, task_id, task["params"]["callback_url"]
             )
     return result
+
+
+async def cancel_children(
+    store: TaskStore, task: dict, spawn: Callable[[Coroutine], object] | None
+) -> None:
+    for _, child_id in task.get("children") or []:
+        try:
+            await cancel_task(store, child_id, spawn)
+        except Exception:
+            logger.exception(
+                "Task {} of torrent {} not cancelled", child_id, task["id"]
+            )
 
 
 async def cancel_user_tasks(

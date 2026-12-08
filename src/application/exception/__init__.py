@@ -39,6 +39,13 @@ from .storage import (
     StoragePhotoNotFoundError,
     StoragesFullError,
 )
+from .torrent import (
+    TooManyTorrentsError,
+    TorrentMetadataTimeoutError,
+    TorrentNotReadyError,
+    TorrentSelectionError,
+    TorrentStalledError,
+)
 from .upload import (
     ArchiveExpiredError,
     ArchiveNotReadyError,
@@ -83,6 +90,11 @@ from .user import (
 )
 
 __all__ = [
+    "TooManyTorrentsError",
+    "TorrentMetadataTimeoutError",
+    "TorrentNotReadyError",
+    "TorrentSelectionError",
+    "TorrentStalledError",
     "ArchiveInProgressError",
     "EmptySearchError",
     "AlreadyAuthorizedError",

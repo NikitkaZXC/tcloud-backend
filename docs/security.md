@@ -253,6 +253,14 @@ works until it expires or is revoked, so revoke links that should stop working.
 - A webhook is signed with the user's key: `X-Tcloud-Signature: sha256=HMAC(HKDF(APP_SECRET_KEY, "tcloud-webhook:{user_id}"), body)`,
   the owner is in `X-Tcloud-User`; the key is at `GET /api/account/webhook-secret` (background-tasks.md, "Verifying the signature").
 
+## Torrents
+
+The BitTorrent daemon (aria2) runs in its own container on its own networks without access to `tcloud_default`
+(trackers, DHT and web seeds can point at internal addresses), its RPC is reachable only from `worker-download`
+over an internal network with `TORRENT_RPC_SECRET`, seeding stops when the download completes, file names are
+sanitized and every finished file is checked to be inside its task directory. Details and residual risks:
+flows/torrents.md "Security and isolation".
+
 ## Container and secrets
 
 - The app runs as `appuser` (uid 1000), read-only rootfs, writes go only to the volumes `session`, `tmp` and the tmpfs `/tmp`.

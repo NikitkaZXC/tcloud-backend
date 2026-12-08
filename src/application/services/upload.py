@@ -172,7 +172,11 @@ class UploadService:
             require(actor, storage_id, folder, Permission.DELETE)
 
     async def _new_task(
-        self, actor: Actor, data: UploadServiceCreate, batch_id: UUID | None
+        self,
+        actor: Actor,
+        data: UploadServiceCreate,
+        batch_id: UUID | None,
+        check_send: bool = True,
     ) -> tuple[dict, bool]:
         if not actor.is_admin:
             if data.skip_scan or data.allow_unscannable:
@@ -271,7 +275,8 @@ class UploadService:
             )
             await self._store.create(task)
             return task, False
-        await self._check_send(actor)
+        if check_send:
+            await self._check_send(actor)
         if not await self._store.lock_path(path, task["id"]):
             raise UploadInProgressError(f"{path} is already being uploaded")
         return task, True
@@ -285,12 +290,12 @@ class UploadService:
             ("telegram_send_day", settings.rate_limit.TELEGRAM_SEND_DAY_USER),
         )
 
-    async def _check_send(self, actor: Actor) -> None:
+    async def _check_send(self, actor: Actor, files: int = 1) -> None:
         for scope, rule in self._send_rules(actor):
             count, retry_after = await self._runtime.rate_limits.hit(
                 f"{scope}:user:{actor.user_id}", rule.limit, rule.window, False
             )
-            if count > rule.limit:
+            if count + (files - 1 if scope == "telegram_send_day" else 0) > rule.limit:
                 raise SendQuotaExceededError(
                     f"at most {rule.limit} uploads to Telegram per {rule.window} s",
                     retry_after=max(retry_after, 1),
@@ -298,12 +303,13 @@ class UploadService:
                     window=rule.window,
                 )
 
-    async def _record_send(self, actor: Actor) -> None:
+    async def _record_send(self, actor: Actor, files: int = 1) -> None:
         for scope, rule in self._send_rules(actor):
             try:
-                await self._runtime.rate_limits.hit(
-                    f"{scope}:user:{actor.user_id}", rule.limit, rule.window
-                )
+                for _ in range(files if scope == "telegram_send_day" else 1):
+                    await self._runtime.rate_limits.hit(
+                        f"{scope}:user:{actor.user_id}", rule.limit, rule.window
+                    )
             except Exception:
                 logger.exception("Telegram send quota not recorded: scope={}", scope)
 

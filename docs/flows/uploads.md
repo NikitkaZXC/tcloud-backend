@@ -383,6 +383,8 @@ Progress is written to Redis at most once per `UPLOAD_WEBHOOK_INTERVAL` (2 s); `
 | `finishing` | `uploading_tg` | DB write | no |
 | `queued_for_archive` | `archiving` | the archive waits for `worker-telegram` | no |
 | `archiving` | `archiving` | archive build | yes |
+| `fetching_metadata` | `downloading` | torrent from a magnet link: waiting for the metadata (flows/torrents.md) | no |
+| `choosing_files` | `downloading` | torrent waits for `POST /api/uploads/torrents/{id}/start` | no |
 
 There is no `receiving` step: the body of `POST /api/uploads` is received before the task is created (the response comes when the file is already on the
 server), the client sees the receive progress itself. `null` for `done` tasks with `on_conflict=skip` and for tasks created before
@@ -401,6 +403,8 @@ The codes are stable, new ones may be added; show an unknown code as its `messag
 | `disk_slots` | none | waiting for disk space on the server (`UPLOAD_MAX_FILES_ON_DISK`) |
 | `retry` | none | the Telegram or ClamAV network is unavailable, retry in `seconds` |
 | `flood_wait` | none | Telegram asked for a pause (FloodWait), all uploads wait `seconds` |
+| `torrent_files` | none | a torrent waits for a choice of files, `seconds` until it expires (flows/torrents.md) |
+| `torrent` | none | a file of a torrent waits until the torrent download completes |
 
 `warnings` is a list of English strings (as before), `warning_details` the same warnings in order as
 `{code, params, message}`:

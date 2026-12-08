@@ -421,3 +421,101 @@ class FakeScanner:
                 "antivirus cannot check this file fully (Heuristics.Encrypted.Zip)",
                 reason="Heuristics.Encrypted.Zip",
             )
+
+
+def bencode(value) -> bytes:
+    if isinstance(value, int):
+        return b"i%de" % value
+    if isinstance(value, str):
+        value = value.encode()
+    if isinstance(value, bytes):
+        return b"%d:%s" % (len(value), value)
+    if isinstance(value, list):
+        return b"l" + b"".join(bencode(item) for item in value) + b"e"
+    return (
+        b"d"
+        + b"".join(bencode(key) + bencode(value[key]) for key in sorted(value))
+        + b"e"
+    )
+
+
+def make_torrent(name: str, files: list[tuple[list[str], int]] | None = None) -> bytes:
+    info = {"name": name, "piece length": 16384, "pieces": b"\0" * 20}
+    if files is None:
+        info["length"] = 5
+    else:
+        info["files"] = [{"path": path, "length": size} for path, size in files]
+    return bencode({"announce": "http://tracker.invalid/announce", "info": info})
+
+
+def file_body(index: int, size: int) -> bytes:
+    return (b"torrent-file-%d|" % index * (size // 10 + 1))[:size]
+
+
+class FakeTorrent:
+    def __init__(self) -> None:
+        self.downloads: dict[str, dict] = {}
+        self.metadata: dict[str, bytes] = {}
+        self.stall = False
+        self.fail = False
+        self.added: list[dict] = []
+        self.removed: list[str] = []
+
+    async def fetch_metadata(self, gid: str, magnet: str, directory: Path) -> None:
+        info_hash = magnet.split("urn:btih:")[1][:40]
+        data = self.metadata.get(info_hash)
+        if data is not None:
+            (directory / f"{info_hash}.torrent").write_bytes(data)
+        self.downloads[gid] = {
+            "status": "complete" if data is not None else "active",
+            "completedLength": "0",
+            "files": [],
+        }
+
+    async def add(self, gid: str, torrent: bytes, directory: Path, indices) -> None:
+        from src.infrastructure.integrations.torrent import parse_torrent
+
+        meta = parse_torrent(torrent)
+        self.added.append({"gid": gid, "indices": list(indices)})
+        files = []
+        done = 0
+        for item in meta.files:
+            path = directory.joinpath(*item.path)
+            if item.index in indices and not self.stall:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(file_body(item.index, item.size))
+                done += item.size
+            files.append(
+                {"index": str(item.index), "path": str(path), "length": str(item.size)}
+            )
+        self.downloads[gid] = {
+            "status": "error" if self.fail else "active" if self.stall else "complete",
+            "completedLength": str(done),
+            "files": files,
+        }
+
+    async def status(self, gid: str) -> dict | None:
+        download = self.downloads.get(gid)
+        if download is None:
+            return None
+        return {
+            "gid": gid,
+            "status": download["status"],
+            "completedLength": download["completedLength"],
+            "totalLength": download["completedLength"],
+            "downloadSpeed": "0",
+            "uploadSpeed": "0",
+            "connections": "3",
+            "numSeeders": "1",
+            "errorMessage": "peer gave up",
+        }
+
+    async def files(self, gid: str) -> list[dict]:
+        return self.downloads[gid]["files"]
+
+    async def remove(self, gid: str) -> None:
+        if self.downloads.pop(gid, None) is not None:
+            self.removed.append(gid)
+
+    async def close(self) -> None:
+        return None

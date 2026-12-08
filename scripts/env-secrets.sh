@@ -23,6 +23,7 @@ fill POSTGRES_PASSWORD "$(secret 24)"
 fill RABBITMQ_PASSWORD "$(secret 24)"
 fill REDIS_PASSWORD "$(secret 24)"
 fill FLOWER_PASSWORD "$(secret 24)"
+fill TORRENT_RPC_SECRET "$(secret 24)"
 
 mkdir -p certs
 if [ ! -f certs/jwt-private.pem ]; then

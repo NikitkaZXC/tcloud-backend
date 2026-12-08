@@ -18,6 +18,8 @@ x-app: &app
     JWT_PRIVATE_KEY_PATH: /certs/jwt-private.pem
     JWT_PUBLIC_KEY_PATH: /certs/jwt-public.pem
     UPLOAD_TMP_DIR: /data/tmp
+    TORRENT_DIR: /data/torrents
+    TORRENT_RPC_URL: http://torrent:6800/jsonrpc
     FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.31.251.0/24,172.31.250.0/24}
   volumes:
     - session:/data/session
@@ -56,6 +58,12 @@ services:
       - sh
       - -c
       - exec celery --app=src.infrastructure.background.celery.app worker --pool=threads --concurrency="$${UPLOAD_DOWNLOAD_CONCURRENCY:-4}" --queues=uploads.download --hostname=download@%h --loglevel=INFO
+    volumes:
+      - session:/data/session
+      - tmp:/data/tmp
+      - torrents:/data/torrents
+      - ./certs:/certs:ro
+    networks: [default, torrent-rpc]
     mem_limit: ${WORKER_MEM_LIMIT:-2g}
     depends_on:
       <<: *worker-depends
@@ -108,6 +116,30 @@ services:
       - "127.0.0.1:5555:5555"
     depends_on:
       rabbitmq: {condition: service_healthy}
+
+  torrent:
+    image: ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}
+    entrypoint: []
+    command:
+      - sh
+      - -c
+      - exec aria2c --enable-rpc --rpc-listen-all=true --rpc-listen-port=6800 --rpc-secret="$${TORRENT_RPC_SECRET}" --rpc-max-request-size=24M --dir=/data/torrents --dht-file-path=/data/torrents/.dht.dat --enable-dht=true --enable-dht6=false --disable-ipv6=true --enable-peer-exchange=true --bt-enable-lpd=false --seed-time=0 --listen-port=6881 --dht-listen-port=6881 --max-concurrent-downloads=16 --continue=true --file-allocation=none --console-log-level=warn --summary-interval=0
+    environment:
+      TORRENT_RPC_SECRET: ${TORRENT_RPC_SECRET:?set TORRENT_RPC_SECRET in .env}
+    volumes:
+      - torrents:/data/torrents
+    networks: [torrent, torrent-rpc]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${TORRENT_MEM_LIMIT:-512m}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json, os, urllib.request as r; r.urlopen(r.Request('http://127.0.0.1:6800/jsonrpc', json.dumps({'jsonrpc': '2.0', 'id': 'h', 'method': 'aria2.getVersion', 'params': ['token:' + os.environ['TORRENT_RPC_SECRET']]}).encode(), {'Content-Type': 'application/json'}), timeout=5)"]
+      interval: 30s
+      retries: 3
+    restart: unless-stopped
+    logging: *logging
 
   postgres:
     image: postgres:19
@@ -168,11 +200,23 @@ networks:
     ipam:
       config:
         - subnet: 172.31.251.0/24
+  torrent:
+    name: tcloud_torrent
+    ipam:
+      config:
+        - subnet: 172.31.252.0/24
+  torrent-rpc:
+    name: tcloud_torrent_rpc
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.253.0/24
 
 volumes:
   pgdata:
   session:
   tmp:
+  torrents:
   clamdb:
   rabbitmq:
   redis:

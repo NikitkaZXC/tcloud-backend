@@ -1,12 +1,12 @@
 # Deployment
 
 `docker-compose.prod.yml`: `app` (API), `worker-download`, `worker-prepare`, `worker-telegram`, `flower`, `postgres:18`,
-`rabbitmq:4`, `redis:8`, `clamav`.
-One image for the API and the workers: `python:3.14-slim` + ffmpeg + uv, runtime dependencies only, user `appuser`. No compiler in the image: every dependency must install from a prebuilt wheel (the only sdist is pure-Python `pyaes`); `tests/unit/test_image_wheels.py` checks `uv.lock` has a cp wheel for the image's Python on x86_64 and aarch64 and that the base image Python equals the CI one, so bumping the base image before wheels exist fails the tests instead of the release build.
+`rabbitmq:4`, `redis:8`, `clamav`, `torrent` (aria2 BitTorrent daemon from the same image on its own networks, flows/torrents.md "Deployment").
+One image for the API, the workers and `torrent`: `python:3.14-slim` + ffmpeg + aria2 + uv, runtime dependencies only, user `appuser`. No compiler in the image: every dependency must install from a prebuilt wheel (the only sdist is pure-Python `pyaes`); `tests/unit/test_image_wheels.py` checks `uv.lock` has a cp wheel for the image's Python on x86_64 and aarch64 and that the base image Python equals the CI one, so bumping the base image before wheels exist fails the tests instead of the release build.
 `scripts/docker-entrypoint.sh` applies migrations (workers have `RUN_MIGRATIONS=0`) and runs the service command.
 
 ```bash
-make env            # fill in TELEGRAM_API_ID / TELEGRAM_API_HASH in .env; RabbitMQ, Redis and Flower passwords are generated
+make env            # fill in TELEGRAM_API_ID / TELEGRAM_API_HASH in .env; RabbitMQ, Redis, Flower passwords and TORRENT_RPC_SECRET are generated (rerun after an update: prod compose needs TORRENT_RPC_SECRET)
 make up             # pull the image and start (nothing is built on the server)
 make logs
 ```

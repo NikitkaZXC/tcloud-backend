@@ -55,11 +55,15 @@ from .upload import (
     BATCH_MAX,
     BatchCreate,
     BatchResponse,
+    MagnetCreate,
     PriorityUpdate,
     TaskCountsResponse,
     TaskListParams,
     TaskListResponse,
     TaskResponse,
+    TorrentResponse,
+    TorrentStart,
+    TorrentStartResponse,
     UploadParams,
     UploadSessionParams,
     UploadSessionResponse,
@@ -86,6 +90,10 @@ from .user import (
 )
 
 __all__ = [
+    "MagnetCreate",
+    "TorrentResponse",
+    "TorrentStart",
+    "TorrentStartResponse",
     "ActivityResponse",
     "FileSearchParams",
     "FileSearchResponse",

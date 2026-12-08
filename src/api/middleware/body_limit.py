@@ -8,6 +8,7 @@ from src.config import settings
 
 STREAMING = (
     ("POST", re.compile(r"/api/uploads")),
+    ("POST", re.compile(r"/api/uploads/torrents/file")),
     ("PUT", re.compile(r"/api/uploads/sessions/[^/]+")),
     ("PUT", re.compile(r"/api/storages/[^/]+/photo")),
     ("POST", re.compile(r"/api/public/shares/[^/]+/uploads")),
