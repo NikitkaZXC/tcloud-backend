@@ -146,10 +146,10 @@ work again after unblocking).
 
 | Request | What |
 |---|---|
-| `GET /api/users[?pending=true\|false]`, `GET /api/users/{id}` | list (optionally only pending or only approved) and detail (admin); every user has `pending` |
-| `POST /api/users/{id}/approve` | approve a self-registered user → `200` user; `409 user_not_pending`, `404 user_not_found`; the same rules as `PATCH` (admin approves `user`, root approves admins, not oneself). Rejecting = `DELETE /api/users/{id}`, which frees the login |
+| `GET /api/users[?pending=true\|false]`, `GET /api/users/{id}` | list (optionally only pending or only approved) and detail (admin); every user has `pending` and `can_share` (also in `GET /api/users/me`) |
+| `POST /api/users/{id}/approve` `[{"can_share": false}]` | approve a self-registered user, optionally allowing public links (body optional, default `false`) → `200` user; `409 user_not_pending`, `404 user_not_found`; the same rules as `PATCH` (admin approves `user`, root approves admins, not oneself). Rejecting = `DELETE /api/users/{id}`, which frees the login |
 | `POST /api/users` `{"login", "password", "role": "user"\|"admin"}` | create; only root creates `admin` |
-| `PATCH /api/users/{id}` `{"role"?, "blocked"?, "password"?}` | role change, blocking, password reset: each of them terminates all the user's sessions; a role or password change also deletes the API keys |
+| `PATCH /api/users/{id}` `{"role"?, "blocked"?, "password"?, "can_share"?}` | role change, blocking, password reset: each of them terminates all the user's sessions; a role or password change also deletes the API keys; `can_share` switches the right to create public links (no logout) |
 | `DELETE /api/users/{id}` | delete together with sessions, keys and grants |
 | `GET /api/users/{id}/sessions`, `DELETE /api/users/{id}/sessions/{session_id}` | root only: list and end sessions of any user (above) |
 
