@@ -4,7 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 import main
-from tests.api.conftest import path, upload
+from tests.api.conftest import invite, path, upload
 
 FAKE = "0190a0a0-0000-7000-8000-000000000000"
 
@@ -38,11 +38,9 @@ async def pair(client, make_user, anonymous):
         task = await upload(alice, path(mine, name), name.encode() * 4)
         assert task["status"] == "done", task
         files[name], tasks[name] = task["file"]["uuid"], task["id"]
-    granted = await alice.put(
-        f"/storages/{mine['id']}/grants",
-        json={"login": "carol", "path": path(mine, "docs"), "can_read": True},
+    granted = await invite(
+        alice, carol, mine["id"], login="carol", path=path(mine, "docs"), can_read=True
     )
-    assert granted.status_code == 200, granted.text
     link = await alice.post("/shares", json={"path": path(mine, "docs")})
     assert link.status_code == 201, link.text
     session = await alice.post(
@@ -64,7 +62,7 @@ async def pair(client, make_user, anonymous):
         theirs=theirs,
         files=files,
         tasks=tasks,
-        grant=granted.json(),
+        grant=granted,
         link=link.json(),
         session=session.json()["session_id"],
         archive=archive.json()["id"],
