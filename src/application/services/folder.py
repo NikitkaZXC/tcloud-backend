@@ -37,6 +37,7 @@ from src.application.services.access import (
     manages,
     read_scopes,
     require,
+    visible,
 )
 from src.application.services.exposure import exposure, file_mark, folder_mark
 from src.application.services.storage import StorageService
@@ -289,14 +290,14 @@ class FolderService:
         if len(found) < len(set(file_ids)):
             raise StoredFileNotFoundError("file not found")
         chosen = [file for file, _ in found.values()]
+        if not all(visible(actor, file) for file in chosen):
+            raise StoredFileNotFoundError("file not found")
         storages = {storage_id for storage_id, _ in folders} | {
             file.storage_id for file in chosen
         }
         if len(storages) > 1:
             raise StorageMismatchError("all files and folders must be in one storage")
         storage_id = storages.pop()
-        for file in chosen:
-            require(actor, storage_id, file.folder_path, Permission.READ)
         for _, path in folders:
             self._require_listing(actor, storage_id, path)
         await self._storage_service.get_db(storage_id)

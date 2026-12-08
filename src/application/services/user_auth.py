@@ -60,6 +60,42 @@ def check_active(user: UserDB) -> None:
         raise UserPendingError("the account waits for approval by an admin")
 
 
+async def make_actor(
+    session: AsyncSession,
+    user: UserDB,
+    jti: UUID | None = None,
+    grants: list[FolderGrantDB] | None = None,
+) -> Actor:
+    owned = []
+    if user.role in (UserRole.ROOT, UserRole.ADMIN):
+        grants = []
+    else:
+        owned = await StorageRepository(session).owned_ids(user.id)
+        if grants is None:
+            grants = await GrantRepository(session).get_by_user(user.id)
+    stored, dropped = SettingsServiceRead.from_stored(user.settings)
+    for key in dropped:
+        logger.warning("User {}: stored setting {} ignored", user.id, key)
+    return Actor(
+        user_id=user.id,
+        login=user.login,
+        role=user.role,
+        jti=jti,
+        grants=[GrantServiceRead.from_db(grant) for grant in grants],
+        owned=owned,
+        settings=stored,
+    )
+
+
+async def current_actor(session: AsyncSession, user_id: UUID) -> Actor:
+    found = await UserRepository(session).get_with_grants(user_id)
+    if not found:
+        raise UserNotFoundError("the user of this task no longer exists")
+    user, grants = found
+    check_active(user)
+    return await make_actor(session, user, grants=grants)
+
+
 def locked_error(retry_after: int) -> AccountLockedError:
     return AccountLockedError(
         "too many wrong passwords, try later", retry_after=max(retry_after, 1)
@@ -274,25 +310,7 @@ class UserAuthService:
         jti: UUID | None = None,
         grants: list[FolderGrantDB] | None = None,
     ) -> Actor:
-        owned = []
-        if user.role in (UserRole.ROOT, UserRole.ADMIN):
-            grants = []
-        else:
-            owned = await self._storages.owned_ids(user.id)
-            if grants is None:
-                grants = await self._grants.get_by_user(user.id)
-        stored, dropped = SettingsServiceRead.from_stored(user.settings)
-        for key in dropped:
-            logger.warning("User {}: stored setting {} ignored", user.id, key)
-        return Actor(
-            user_id=user.id,
-            login=user.login,
-            role=user.role,
-            jti=jti,
-            grants=[GrantServiceRead.from_db(grant) for grant in grants],
-            owned=owned,
-            settings=stored,
-        )
+        return await make_actor(self._session, user, jti, grants)
 
     async def authenticate_token(self, access_token: str) -> Actor:
         payload = decode_access_token(access_token)

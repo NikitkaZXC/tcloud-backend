@@ -35,6 +35,7 @@ from src.application.services.access import (
     read_scopes,
     require,
     require_root,
+    visible,
 )
 from src.application.services.storage import StorageService
 from src.infrastructure.background import AppRuntime, enqueue
@@ -165,7 +166,7 @@ class FileService:
         self, actor: Actor, file_id: UUID, permission: Permission
     ) -> tuple[FileDB, int]:
         found = await self._repo.get_with_chat(file_id)
-        if not found:
+        if not found or not visible(actor, found[0], permission):
             raise StoredFileNotFoundError("file not found")
         require(actor, found[0].storage_id, found[0].folder_path, permission)
         return found

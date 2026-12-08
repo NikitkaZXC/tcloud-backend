@@ -43,6 +43,7 @@ from src.application.schemas import (
     ShareUploadServiceRead,
     UploadServiceCreate,
 )
+from src.application.services.access import manages, visible
 from src.application.services.exposure import relation
 from src.application.services.file import FileService, Piece
 from src.application.services.folder import FolderService
@@ -146,7 +147,7 @@ class ShareService:
     ) -> tuple[UUID, str, UUID | None, UUID | None]:
         if file_id:
             found = await self._files.get_with_chat(file_id)
-            if not found:
+            if not found or not visible(actor, found[0]):
                 raise StoredFileNotFoundError("file not found")
             file = found[0]
             self._storages.check_owner(actor, file.storage_id)
@@ -295,6 +296,7 @@ class ShareService:
         return [
             ShareServiceRead.from_row(*row)
             for row in await self._repo.get_by_creator(actor.user_id)
+            if manages(actor, row[0].storage_id)
         ]
 
     async def _managed(self, actor: Actor, link_id: UUID) -> ShareLinkDB:

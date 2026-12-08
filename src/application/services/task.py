@@ -22,6 +22,7 @@ from src.application.schemas import (
     TaskWarningServiceRead,
     task_warning,
 )
+from src.application.services.access import visible
 from src.infrastructure.cache import TaskStore
 from src.infrastructure.database.repositories import FileRepository
 from src.infrastructure.enums import TaskSource, TaskStatus, TaskStep
@@ -109,7 +110,9 @@ class TaskService:
                     )
         return view
 
-    async def render_many(self, tasks: list[dict]) -> list[TaskServiceRead]:
+    async def render_many(
+        self, tasks: list[dict], actor: Actor | None = None
+    ) -> list[TaskServiceRead]:
         legacy = [str(task["id"]) for task in tasks if not task.get("source")]
         if legacy:
             found = await self._store.get_many(legacy, ("params",))
@@ -131,6 +134,8 @@ class TaskService:
         views = []
         for task in tasks:
             found = files.get(UUID(task["file_id"])) if task.get("file_id") else None
+            if found and actor and not visible(actor, found[0]):
+                found = None
             views.append(
                 self.render(
                     task,
@@ -176,7 +181,7 @@ class TaskService:
         task = await self._store.get(task_id, VIEW_FIELDS)
         if not task or not self.visible(task, actor):
             raise TaskNotFoundError("task not found")
-        return (await self.render_many([task]))[0]
+        return (await self.render_many([task], actor))[0]
 
     async def get_batch(self, actor: Actor, batch_id: UUID) -> TaskListServiceRead:
         return await self.get_many(actor, await self._store.batch(batch_id))
@@ -192,7 +197,7 @@ class TaskService:
             [str(task_id) for task_id in task_ids], VIEW_FIELDS
         )
         views = await self.render_many(
-            [task for task in tasks if self.visible(task, actor)]
+            [task for task in tasks if self.visible(task, actor)], actor
         )
         finished = sum(view.status in TaskStatus.finished() for view in views)
         summary = TaskSummaryServiceRead(

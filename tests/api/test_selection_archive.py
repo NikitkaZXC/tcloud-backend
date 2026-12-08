@@ -158,7 +158,7 @@ async def test_access_is_checked(client, storage, make_user):
     await stored(client, storage, "top.pdf")
     reader = await make_user("reader", "user", {"path": path(storage, "shared")})
     response = await select(reader, files=[shared["uuid"], secret["uuid"]])
-    assert response.status_code == 403 and code(response) == "forbidden"
+    assert response.status_code == 404 and code(response) == "file_not_found"
     response = await select(reader, folders=[path(storage, "secret")])
     assert response.status_code == 403
     task, archive = await build(reader, folders=[path(storage)])

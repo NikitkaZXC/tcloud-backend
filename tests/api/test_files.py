@@ -491,7 +491,7 @@ async def test_download_etag_needs_read_access(client, storage, make_user):
         f"/files/{file['uuid']}/download",
         headers={"If-None-Match": f'"{file["telegram"]["message_id"]}"'},
     )
-    assert response.status_code == 403
+    assert response.status_code == 404
 
 
 async def test_existing_bidi_names_stay_reachable(client, storage, photo):
