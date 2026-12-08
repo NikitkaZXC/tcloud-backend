@@ -34,6 +34,8 @@ from src.infrastructure.security import (
     verify_password,
 )
 
+GUESSABLE_ROOT_LOGINS = ("root", "admin")
+
 
 class UserService:
     def __init__(
@@ -69,6 +71,12 @@ class UserService:
     async def ensure_root(self) -> None:
         login = settings.root.LOGIN
         password = settings.root.PASSWORD.get_secret_value()
+        if login.lower() in GUESSABLE_ROOT_LOGINS:
+            logger.warning(
+                "ROOT_LOGIN is {}: anyone can lock root out with wrong passwords, "
+                "set a non-obvious login",
+                login,
+            )
         root = await self._repo.get_root()
         taken = await self._repo.get_by_login(login)
         if taken and (not root or taken.id != root.id):
@@ -85,7 +93,10 @@ class UserService:
         if not await verify_password(password, root.password_hash):
             root.password_hash = await hash_password(password)
             await self._auth.revoke_all(root.id)
-            logger.info("Root password changed from ROOT_PASSWORD, sessions revoked")
+            await self._auth.revoke_keys(root.id)
+            logger.info(
+                "Root password changed from ROOT_PASSWORD, sessions and API keys revoked"
+            )
         await self._session.commit()
 
     async def me(self, actor: Actor) -> UserServiceRead:
