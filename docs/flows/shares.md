@@ -15,6 +15,7 @@ target are allowed, each with an optional `label`, and each is revoked on its ow
 | `POST /api/shares` | create: `{"path": "tcloud/<storage>[/folder]"}` or `{"file_id": "<uuid>"}` (exactly one), `can_read` (default `true`), `can_upload` (default `false`), optional `label`, `password`, `expires_at` (aware ISO datetime in the future), `max_file_size`, `max_upload_bytes` → `201` with the link and **`token` and `url` (`/s/<token>`), shown only here** |
 | `GET /api/shares` | links the caller created |
 | `GET /api/storages/{id}/shares?path=&file_id=` | links of a storage (owner, admin); `path` keeps the links whose target is exactly that folder (the storage path = storage links), `file_id` the links of that file |
+| `GET /api/storages/{id}/access?path=` | who can open the storage or folder: grants and active links on it, below it and above it ("Who has access") |
 | `PATCH /api/shares/{id}` | change `label`, `password` (`null` removes it), `expires_at`, `max_file_size`, `max_upload_bytes`; mode and target are fixed |
 | `DELETE /api/shares/{id}` | revoke one link (`204`) |
 | `POST /api/shares/close` | "close": `{"path": ...}` deletes every link **and every folder grant** on that folder and below (the storage path: the whole storage), `{"file_id": ...}` deletes the links of that file. Irreversible, returns `{"links": N, "grants": M}`. Siblings and parents are untouched |
@@ -126,6 +127,64 @@ size is reserved atomically: `UPDATE ... SET uploaded_bytes = uploaded_bytes + s
 max_upload_bytes`; a failed request gives it back. Bytes accepted and later rejected by the pipeline (virus, unscannable)
 stay counted. The task belongs to the creator: it shows in their tasks and counts towards their temp quota and Telegram send quota.
 Single POST only, no upload sessions, so one file is limited by the effective `max_file_size` and the request body time.
+
+## Who has access
+
+Owners, admins and root (the same `require_owner` rule as above) see who can open a storage or a folder and what is
+shared below it. Code: `services/exposure.py` (path matching), `ShareService.access`, `FolderService.get_listing`,
+`StorageService.get_all`. Only **active** links count everywhere here: not expired (`expires_at` is `NULL` or in the
+future). A link whose creator lost the right to share (see Validity) still counts until it is deleted. Grants are always
+folder paths (a file is reached only through its folder), so `people` of a file is always `null`.
+
+### Marks in listings
+
+`GET /api/folders` items and `GET /api/storages` items get `access`:
+
+```json
+"access": {"people": "self" | "inside" | null, "links": "self" | "inside" | null}
+```
+
+`access` is `null` when the caller does not manage the storage (grantees, public link listings drop the field).
+`people` comes from grants, `links` from share links:
+
+- folder: `self` = a grant on exactly this folder path / a link on this folder; `inside` = none on it, but a grant or a
+  folder link strictly below it, or a file link on a file in it or below; `self` wins over `inside`.
+- file: `links: "self"` when a link targets this file, otherwise `null`; `people` is always `null`.
+- storage (`GET /api/storages`): the same as a folder for the storage root (`self` = grant at the root or a storage link).
+
+Matching is by whole segments: a grant on `docs` never marks `docsx`. Two queries per listing page (grants and active
+links of the storage, `storage_id` indexes), matched in Python; the storage list does the same two queries for all
+storages the caller manages.
+
+### Access panel
+
+`GET /api/storages/{id}/access?path=tcloud/<storage>[/folder]` (without `path`: the storage root) → a flat list sorted by
+`relative`, then `kind`:
+
+```json
+[
+  {"kind": "user", "id": "<grant id>", "type": "storage", "path": "tcloud/<storage>", "relative": "",
+   "folder_id": null, "file_id": null, "relation": "above", "recursive": true,
+   "can_read": true, "can_upload": false, "can_delete": false,
+   "user": {"id": "<user id>", "login": "friend"}, "link": null},
+  {"kind": "link", "id": "<link id>", "type": "file", "path": "tcloud/<storage>/docs/a.txt",
+   "relative": "docs/a.txt", "folder_id": null, "file_id": "<file id>", "relation": "inside",
+   "recursive": false, "can_read": true, "can_upload": false, "can_delete": false,
+   "user": null, "link": {"id": "<link id>", "kind": "file", "label": null, "has_password": false,
+   "expires_at": null, "...": "the management view above, never the token"}}
+]
+```
+
+- `relation`: `self` = on the requested folder, `inside` = on a folder or file below it, `above` = a recursive grant or a
+  storage/folder link on an ancestor that also opens the requested folder. Non-recursive grants on other folders are
+  not listed (they open only the files directly in their folder).
+- `type`: `storage`, `folder` or `file`; `relative` is the storage-relative path (`""` = root), `path` the full one.
+- Grants: `folder_id` is `null`, `recursive` and the three flags are the grant's. Links: `recursive` is `true` for
+  storage/folder links, `false` for file links, `can_delete` is always `false`, `link` is the management view.
+- Revoke with the existing routes: `kind: "user"` → `DELETE /api/storages/{id}/grants/{entry.id}`, `kind: "link"` →
+  `DELETE /api/shares/{entry.id}`.
+- Errors: not owner/admin or unknown storage for a non-admin → `403 forbidden`; admin on an unknown storage →
+  `404 storage_not_found`; `path` in another storage → `422 storage_mismatch`.
 
 ## Grants presets
 
