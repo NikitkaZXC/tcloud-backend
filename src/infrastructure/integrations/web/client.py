@@ -31,7 +31,11 @@ def ip_allowed(ip: str) -> bool:
         address = address.ipv4_mapped
     elif address.version == 6 and any(address in net for net in EMBEDDED_V4):
         address = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
-    return address.is_global and not address.is_multicast
+    return (
+        address.is_global
+        and not address.is_multicast
+        and not getattr(address, "is_site_local", False)
+    )
 
 
 def check_scheme(url: str) -> httpx.URL:
@@ -115,6 +119,11 @@ async def download(
     async with open_url(url, headers={"Accept-Encoding": "identity"}) as response:
         if response.status_code != 200:
             raise DownloadFailedError(f"remote server answered {response.status_code}")
+        encoding = response.headers.get("content-encoding", "").strip().lower()
+        if encoding not in ("", "identity"):
+            raise DownloadFailedError(
+                f"remote server sent a compressed body ({encoding}), only identity is accepted"
+            )
         try:
             total = int(response.headers.get("content-length", "")) or None
         except ValueError:

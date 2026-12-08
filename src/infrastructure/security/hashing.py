@@ -1,6 +1,8 @@
 import asyncio
 import hashlib
 import hmac
+import os
+from concurrent.futures import ThreadPoolExecutor
 from uuid import UUID
 
 from argon2 import PasswordHasher
@@ -12,10 +14,17 @@ from src.config import settings
 
 _hasher = PasswordHasher()
 DUMMY_HASH = _hasher.hash("dummy-password")
+_pool = ThreadPoolExecutor(
+    max_workers=max(2, (os.cpu_count() or 2) // 2), thread_name_prefix="argon2"
+)
+
+
+async def _run(function, *args):
+    return await asyncio.get_running_loop().run_in_executor(_pool, function, *args)
 
 
 async def hash_password(password: str) -> str:
-    return await asyncio.to_thread(_hasher.hash, password)
+    return await _run(_hasher.hash, password)
 
 
 def _verify(password: str, password_hash: str) -> bool:
@@ -26,7 +35,7 @@ def _verify(password: str, password_hash: str) -> bool:
 
 
 async def verify_password(password: str, password_hash: str) -> bool:
-    return await asyncio.to_thread(_verify, password, password_hash)
+    return await _run(_verify, password, password_hash)
 
 
 def hash_secret(value: str) -> str:

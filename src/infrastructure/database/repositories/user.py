@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infrastructure.database.models import FolderGrantDB, UserDB
@@ -42,6 +42,22 @@ class UserRepository:
         return await self._session.scalar(
             select(UserDB).where(func.lower(UserDB.login) == func.lower(login))
         )
+
+    async def add_failed_login(self, user_id: UUID, limit: int, locked_until) -> bool:
+        failed = await self._session.scalar(
+            update(UserDB)
+            .where(UserDB.id == user_id)
+            .values(failed_logins=UserDB.failed_logins + 1)
+            .returning(UserDB.failed_logins)
+        )
+        if failed < limit:
+            return False
+        await self._session.execute(
+            update(UserDB)
+            .where(UserDB.id == user_id, UserDB.failed_logins >= limit)
+            .values(failed_logins=0, locked_until=locked_until)
+        )
+        return True
 
     async def count_pending(self) -> int:
         return await self._session.scalar(

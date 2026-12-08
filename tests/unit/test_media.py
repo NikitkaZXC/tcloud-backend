@@ -1,5 +1,6 @@
 import io
 import subprocess
+import warnings
 from pathlib import Path
 
 import pytest
@@ -194,6 +195,14 @@ def test_decompression_bomb(tmp_path, monkeypatch):
     monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 1000)
     with pytest.raises(InvalidMediaError):
         probe(_file(tmp_path, make_image("PNG", (100, 100))), "a.png")
+
+
+def test_pixel_limit_does_not_depend_on_warning_filters(tmp_path, monkeypatch):
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 6000)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        with pytest.raises(InvalidMediaError):
+            probe(_file(tmp_path, make_image("PNG", (100, 70))), "a.png")
 
 
 @pytest.mark.parametrize(

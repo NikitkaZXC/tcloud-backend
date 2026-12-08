@@ -1,4 +1,5 @@
 import asyncio
+import gzip
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +31,7 @@ from tests.factories import EXE, PDF, make_image
         ("::1", False),
         ("fe80::1", False),
         ("fc00::1", False),
+        ("fec0::1", False),
         ("::ffff:127.0.0.1", False),
         ("::ffff:10.0.0.1", False),
         ("::7f00:1", False),
@@ -212,3 +214,12 @@ async def test_too_many_redirects(server, allow_local, tmp_path):
     routes["/loop"] = (302, {"Location": "/loop"}, b"")
     with pytest.raises(UnsafeUrlError, match="redirects"):
         await web.download(f"{base}/loop", tmp_path / "x", 10**6, lambda *a: None)
+
+
+async def test_download_rejects_compressed_bodies(server, allow_local, tmp_path):
+    base, routes = server
+    bomb = gzip.compress(gzip.compress(b"\0" * 10**6))
+    routes["/bomb.bin"] = (200, {"Content-Encoding": "gzip, gzip"}, bomb)
+    with pytest.raises(DownloadFailedError):
+        await web.download(f"{base}/bomb.bin", tmp_path / "x", 10**9, lambda *a: None)
+    assert not (tmp_path / "x").exists()
