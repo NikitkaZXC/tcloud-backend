@@ -101,3 +101,9 @@ class RegistrationThrottledError(TCloudError):
     """Raised when too many registrations hit taken logins system-wide."""
 
     code = "registration_throttled"
+
+
+class InvitationNotFoundError(TCloudError):
+    """Raised when an invitation is unknown, expired or not the caller's."""
+
+    code = "invitation_not_found"

@@ -22,6 +22,7 @@ class AppSettings(BaseSettings):
     PORT: int = 8000
     MAX_BODY_SIZE: int = 1024 * 1024
     MAX_PENDING_USERS: int = 100
+    INVITATION_DAYS: int = 30
     USER_MAX_STORAGES: int = 3
     USERS_MAX_STORAGES: int = 300
     REGISTER_POW_BITS: int = Field(default=17, ge=0, le=32)

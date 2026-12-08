@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from tests.api.conftest import listing, path, upload
+from tests.api.conftest import invite, listing, path, upload
 
 
 @pytest.fixture
@@ -29,12 +29,14 @@ async def tree(client, make_user):
 
 
 async def grant(world, rest: str, **rights) -> dict:
-    response = await world.owner.put(
-        f"/storages/{world.storage['id']}/grants",
-        json={"login": "friend", "path": path(world.storage, rest), **rights},
+    return await invite(
+        world.owner,
+        world.friend,
+        world.storage["id"],
+        login="friend",
+        path=path(world.storage, rest),
+        **rights,
     )
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 async def link(world, **body) -> dict:
@@ -171,6 +173,7 @@ async def test_overview_lists_entries_on_below_and_above(tree):
         "can_delete": False,
         "user": None,
         "link": None,
+        "invitation": None,
     }
     sub = by_id[folder_link["id"]]
     assert sub["kind"] == "link" and sub["relation"] == "self"

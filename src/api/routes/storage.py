@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, Header, Request, Response, status
 
 from src.api.dependencies import get_actor, rate_limit_by_user
 from src.api.schemas import (
+    GrantRightsUpdate,
+    InvitationResponse,
     StorageActivityResponse,
     StorageCreate,
     StorageGrantCreate,
@@ -14,6 +16,7 @@ from src.api.schemas import (
 from src.application.factory import get_service_grant, get_service_storage
 from src.application.schemas import (
     Actor,
+    GrantRightsServiceUpdate,
     GrantServiceCreate,
     StorageServiceCreate,
     StorageServiceUpdate,
@@ -184,22 +187,75 @@ async def get_storage_grants(
 
 @router.put(
     path="/{storage_id}/grants",
-    name="storages:grant",
-    summary="Grant a user (by login) access to a folder of the storage (owner, admin)",
-    status_code=status.HTTP_200_OK,
+    dependencies=[
+        Depends(rate_limit_by_user("invite", settings.rate_limit.INVITE_USER))
+    ],
+    name="storages:invite",
+    summary="Invite a login to a folder of the storage (owner, admin); the same answer whether the login exists or not",
+    status_code=status.HTTP_202_ACCEPTED,
 )
-async def put_storage_grant(
+async def invite_to_storage(
     storage_id: UUID,
     data: StorageGrantCreate,
     actor: Actor = Depends(get_actor),
     grant_service: GrantService = Depends(get_service_grant),
-) -> StorageGrantResponse:
-    return await grant_service.put_storage_grant(
+) -> InvitationResponse:
+    return await grant_service.invite(
         actor,
         storage_id,
         data.login,
         GrantServiceCreate.model_validate(data.model_dump(exclude={"login"})),
     )
+
+
+@router.patch(
+    path="/{storage_id}/grants/{grant_id}",
+    name="storages:update-grant",
+    summary="Change the rights of an accepted grant of the storage (owner, admin)",
+    status_code=status.HTTP_200_OK,
+)
+async def update_storage_grant(
+    storage_id: UUID,
+    grant_id: UUID,
+    data: GrantRightsUpdate,
+    actor: Actor = Depends(get_actor),
+    grant_service: GrantService = Depends(get_service_grant),
+) -> StorageGrantResponse:
+    return await grant_service.update_storage_grant(
+        actor,
+        storage_id,
+        grant_id,
+        GrantRightsServiceUpdate.model_validate(data.model_dump(exclude_unset=True)),
+    )
+
+
+@router.get(
+    path="/{storage_id}/invitations",
+    name="storages:invitations",
+    summary="Pending invitations of the storage (owner, admin)",
+    status_code=status.HTTP_200_OK,
+)
+async def get_storage_invitations(
+    storage_id: UUID,
+    actor: Actor = Depends(get_actor),
+    grant_service: GrantService = Depends(get_service_grant),
+) -> list[InvitationResponse]:
+    return await grant_service.storage_invitations(actor, storage_id)
+
+
+@router.delete(
+    path="/{storage_id}/invitations/{invitation_id}",
+    name="storages:revoke-invitation",
+    summary="Withdraw an invitation (owner, admin)",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def revoke_invitation(
+    storage_id: UUID,
+    invitation_id: UUID,
+    actor: Actor = Depends(get_actor),
+    grant_service: GrantService = Depends(get_service_grant),
+) -> None:
+    await grant_service.revoke_invitation(actor, storage_id, invitation_id)
 
 
 @router.delete(

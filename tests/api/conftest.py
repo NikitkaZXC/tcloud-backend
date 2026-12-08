@@ -306,3 +306,11 @@ def remote(monkeypatch):
     httpd.shutdown()
     Remote.files.clear()
     Remote.hooks.clear()
+
+
+async def invite(owner: AsyncClient, invitee: AsyncClient, storage_id, **body) -> dict:
+    response = await owner.put(f"/storages/{storage_id}/grants", json=body)
+    assert response.status_code == 202, response.text
+    accepted = await invitee.post(f"/invitations/{response.json()['id']}/accept")
+    assert accepted.status_code == 200, accepted.text
+    return accepted.json()

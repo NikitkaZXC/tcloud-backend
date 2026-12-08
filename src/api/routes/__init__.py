@@ -2,6 +2,7 @@ from .auth import router as auth_router
 from .file import router as file_router
 from .file import stream_router as file_stream_router
 from .folder import router as folder_router
+from .invitation import router as invitation_router
 from .settings import router as settings_router
 from .share import public_router as public_share_router
 from .share import router as share_router
@@ -17,6 +18,7 @@ __all__ = [
     "file_router",
     "file_stream_router",
     "folder_router",
+    "invitation_router",
     "public_share_router",
     "settings_router",
     "share_router",
