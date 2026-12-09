@@ -70,8 +70,8 @@ Token = Annotated[str, Path(min_length=1, max_length=128)]
 
 
 async def stream_slot(runtime: AppRuntime, share: Share) -> str:
-    member = await runtime.store.take_share_slot(
-        share.link.id, settings.rate_limit.SHARE_LINK_STREAMS
+    member = await runtime.store.take_slot(
+        "share_streams", share.link.id, settings.rate_limit.SHARE_LINK_STREAMS
     )
     if member is None:
         raise RateLimitedError(
@@ -84,7 +84,7 @@ async def stream_slot(runtime: AppRuntime, share: Share) -> str:
 async def slotted(
     body: AsyncIterator[bytes], store: TaskStore, link_id: UUID, member: str
 ) -> AsyncIterator[bytes]:
-    async with store.share_slot(link_id, member):
+    async with store.slot("share_streams", link_id, member):
         async for chunk in body:
             yield chunk
 
@@ -303,14 +303,14 @@ async def download_public_file(
             share, file_id, if_none_match
         )
         if media is None:
-            await store.drop_share_slot(link_id, member)
+            await store.drop_slot("share_streams", link_id, member)
             return Response(
                 status_code=status.HTTP_304_NOT_MODIFIED,
                 headers={"ETag": file_tag(file), "Cache-Control": PUBLIC_CACHE},
             )
         start, end, ranged = requested_range(file, range_header, if_range)
     except BaseException:
-        await store.drop_share_slot(link_id, member)
+        await store.drop_slot("share_streams", link_id, member)
         raise
     response = stream_file(
         file_service, runtime, file, chat_id, media, start, end, ranged, PUBLIC_CACHE
@@ -335,7 +335,7 @@ async def get_public_thumbnail(
     runtime: AppRuntime = Depends(get_runtime),
 ) -> Response:
     member = await stream_slot(runtime, share)
-    async with runtime.store.share_slot(share.link.id, member):
+    async with runtime.store.slot("share_streams", share.link.id, member):
         tag, data = await share_service.thumbnail(share, file_id, if_none_match)
     headers = {
         "ETag": tag,
