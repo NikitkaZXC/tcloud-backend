@@ -8,6 +8,7 @@ One image for the API, the workers and `torrent`: `python:3.14-slim` + ffmpeg + 
 ```bash
 make env            # fill in TELEGRAM_API_ID / TELEGRAM_API_HASH in .env; RabbitMQ, Redis, Flower passwords and TORRENT_RPC_SECRET are generated (rerun after an update: prod compose needs TORRENT_RPC_SECRET)
 make up             # pull the image and start (nothing is built on the server)
+sudo make torrent-firewall   # Linux host: keep the torrent container off LAN, loopback and the host (flows/torrents.md "Host firewall"); rerun after reboot
 make logs
 ```
 

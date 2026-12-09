@@ -1,4 +1,4 @@
-.PHONY: help install install-test env app worker-download worker-prepare worker-telegram flower check format test test-integration test-api test-all test-cov test-docker dev-up dev-up-all dev-down up update build-local down logs load-up load-app load-workers load load-ui load-down
+.PHONY: help install install-test env torrent-firewall torrent-firewall-off app worker-download worker-prepare worker-telegram flower check format test test-integration test-api test-all test-cov test-docker dev-up dev-up-all dev-down up update build-local down logs load-up load-app load-workers load load-ui load-down
 
 help:
 	@echo "up               pull the image and start the API, workers, Flower, Postgres, RabbitMQ, Redis, ClamAV"
@@ -7,6 +7,7 @@ help:
 	@echo "logs             follow API and worker logs"
 	@echo "build-local      build :local from the Dockerfile and run it"
 	@echo "env              .env from .env.example with generated secrets and JWT keys"
+	@echo "torrent-firewall block the torrent network from LAN, loopback and the host (Linux, root); torrent-firewall-off removes it"
 	@echo "dev-up-all       everything in Docker from the sources (rebuilds); dev-down stops it"
 	@echo "dev-up           Postgres, RabbitMQ, Redis for app and worker-* (local uvicorn and Celery)"
 	@echo "app              local uvicorn --reload (worker-download, worker-prepare, worker-telegram, flower)"
@@ -24,6 +25,12 @@ install-test:
 
 env:
 	sh ./scripts/env-secrets.sh
+
+torrent-firewall:
+	sh ./scripts/torrent-firewall.sh on
+
+torrent-firewall-off:
+	sh ./scripts/torrent-firewall.sh off
 
 app:
 	uv run uvicorn --host=127.0.0.1 --port=8000 main:app --reload

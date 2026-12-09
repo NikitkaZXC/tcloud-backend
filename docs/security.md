@@ -257,7 +257,7 @@ works until it expires or is revoked, so revoke links that should stop working.
 
 The BitTorrent daemon (aria2) runs in its own container on its own networks without access to `tcloud_default`
 (trackers, DHT and web seeds can point at internal addresses), its RPC is reachable only from `worker-download`
-over an internal network with `TORRENT_RPC_SECRET`, seeding stops when the download completes, file names are
+over an internal network with `TORRENT_RPC_SECRET`, `make torrent-firewall` keeps it off LAN, loopback and the host, seeding stops when the download completes, file names are
 sanitized and every finished file is checked to be inside its task directory. Details and residual risks:
 flows/torrents.md "Security and isolation".
 
