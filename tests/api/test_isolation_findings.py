@@ -7,7 +7,7 @@ import pytest
 
 from src.application.services import folder as folder_module
 from src.application.services import upload as upload_module
-from tests.api.conftest import path, upload, wait_task
+from tests.api.conftest import invite, path, upload, wait_task
 
 
 def code(response) -> str:
@@ -30,12 +30,14 @@ async def site(client, make_user):
 
 
 async def grant(site, rest: str, **rights) -> dict:
-    response = await site.owner.put(
-        f"/storages/{site.storage['id']}/grants",
-        json={"login": "stranger", "path": path(site.storage, rest), **rights},
+    return await invite(
+        site.owner,
+        site.stranger,
+        site.storage["id"],
+        login="stranger",
+        path=path(site.storage, rest),
+        **rights,
     )
-    assert response.status_code == 200, response.text
-    return response.json()
 
 
 async def revoke(site, granted: dict) -> None:
