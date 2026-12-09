@@ -63,6 +63,7 @@ All endpoints are under `/api`. Auth is the `access` cookie or `X-API-Key`. The 
 | Sign-in | `POST /auth/signin`, `/auth/refresh`, `/auth/logout`, `GET\|DELETE /auth/sessions` | JWT in HttpOnly cookies, own sessions |
 | Registration | `GET /auth/register/challenge`, `POST /auth/register`, `POST /users/{id}/approve` | proof-of-work, account waits for admin approval |
 | Telegram (root) | `POST /telegram/{api\|upload\|download}/qr\|code\|sign-in\|password` | sign in to Telegram sessions |
+| Telegram guard | `GET /telegram/guard` (admin), `POST /telegram/guard/resume`, `PATCH /telegram/guard/config` (root) | account-wide Telegram rate limits, FloodWait pauses, circuit breaker ([docs/telegram-guard.md](docs/telegram-guard.md), [account safety](docs/account-safety.md)) |
 | Users | `GET\|POST /users`, `PUT /users/{id}/grants`, `POST /users/{id}/api-keys`, `GET /users/{id}/sessions` | users, grants, API keys, sessions (root) |
 | Storages | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET\|PUT /storages/{id}/grants` (invitations), `GET /invitations`, `POST /invitations/{id}/accept`, `GET /storages/activity` | Telegram channels (owned by their creator), owner grants, read and write indicators |
 | Share links | `POST\|GET /shares`, `GET /storages/{id}/shares`, `GET /storages/{id}/access`, `PATCH\|DELETE /shares/{id}`, `POST /shares/close`; public `/public/shares/{token}[/items\|/unlock\|/uploads\|/files/{id}/download\|thumb]` | links without an account to a storage, folder or file: view, drop box or both, password, expiry, limits |

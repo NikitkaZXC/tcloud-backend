@@ -86,8 +86,9 @@
 | `TELEGRAM_LOGIN_USER` | 10 / 600 s | user | `POST /api/telegram/{session}/qr`, `/code`, `/sign-in`, `/password` |
 | `UPLOAD_USER` | 300 / 60 s | user | `POST /api/uploads`, `/uploads/from-url`, `/uploads/sessions`, every `PUT /uploads/sessions/{id}` (shared counter; 429 before the body is read) |
 | `UPLOAD_BATCH_USER` | 30 / 60 s | user | `POST /api/uploads/batch` |
-| `TELEGRAM_SEND_MINUTE_USER` | 30 / 60 s | user (except root) | tasks that send to Telegram: checked at creation, recorded when queued, `429 send_quota_exceeded` (flows/uploads.md, "Telegram send quota") |
+| `TELEGRAM_SEND_MINUTE_USER` | 30 / 60 s | user (except root) | Telegram messages (parts of big files count each): checked at creation, recorded when queued, `429 send_quota_exceeded` (flows/uploads.md, "Telegram send quota") |
 | `TELEGRAM_SEND_DAY_USER` | 2000 / 86400 s | user (except root) | the same, per day |
+| guard `daily_upload_gb` | 50 GB / 86400 s | user (admins and root exempt; public uploads count against the link creator) | accepted upload bytes, `429 daily_upload_limit` (flows/uploads.md "Daily upload volume"); set by root with `PATCH /api/telegram/guard/config`, not `RATE_LIMIT_*` |
 | `TELEGRAM_WRITE_USER` | 60 / 600 s | user (except root, like the send quota) | one shared budget for every other Telegram write a user triggers: `PATCH /api/storages/{id}` (title/about), `PUT`/`DELETE /api/storages/{id}/photo`, `DELETE /api/storages/{id}` (channel delete), `DELETE /api/files/{id}`, `DELETE /api/folders` (`rate_limit_telegram_write`) |
 | `INVITE_USER` | 20 / 3600 s | user | `PUT /api/storages/{id}/grants` (invitations by login, flows/storages.md "Invitations") |
 | `STORAGE_CREATE_USER` | 5 / 3600 s | user | `POST /api/storages` (each one is a new Telegram channel; Telegram bans frequent channel creation) |
