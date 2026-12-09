@@ -18,6 +18,7 @@ from src.application.schemas import (
     InvitationServiceRead,
     StorageGrantServiceRead,
 )
+from src.application.services.drive import issue_password
 from src.application.services.storage import StorageService
 from src.application.services.user import UserService
 from src.config import settings
@@ -77,6 +78,7 @@ class GrantService:
             grant = await self._repo.create(
                 user_id=user_id, storage_id=storage_id, path=folder, **values
             )
+        await issue_password(self._session, user_id, storage_id)
         await self._session.commit()
         logger.info(
             "Grant {} on {} set for user {} by {}",

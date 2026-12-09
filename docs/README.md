@@ -43,4 +43,5 @@ commit.** A new diagram is a ` ```mermaid ` block; before committing check that 
 | [flows/folders-and-files.md](flows/folders-and-files.md) | paths, folders, metadata, download with Range and decryption (diagram), archives (diagram), previews, search, delete |
 | [flows/settings.md](flows/settings.md) | user settings: tolerant read, strict `PATCH`, merge (diagram), all keys, defaults for uploads and archives |
 | [flows/shares.md](flows/shares.md) | public share links: management API, modes, target binding, validity check (diagram), password unlock cookie, download and upload limits, close folder, who has access (listing marks, access panel), grant presets |
+| [flows/webdav.md](flows/webdav.md) | WebDAV drives per storage: why our own implementation, drive names, per-user passwords, rights and auth (diagram), methods, uploads through the pipeline (sequence), locks, OS junk, limits, proxy needs, how to connect Finder/Windows/davfs2/rclone |
 | [flows/uploads.md](flows/uploads.md) | upload from a device, from a URL, in batches; `send_as`, `on_conflict`, `encrypt`, progress, waiting and warning codes |

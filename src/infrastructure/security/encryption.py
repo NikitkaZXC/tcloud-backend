@@ -20,6 +20,7 @@ PREFIX = 7
 WRAPPED = NONCE + KEY + TAG
 HEADER = len(MAGIC) + WRAPPED + PREFIX
 SEALED = b"TCE1-thumbnail"
+SECRET = b"TCE1-secret:"
 
 
 def _kek() -> AESGCM:
@@ -105,6 +106,18 @@ def unseal(header: bytes, data: bytes) -> bytes:
         return cipher.decrypt(data[:NONCE], data[NONCE:], SEALED)
     except InvalidTag as error:
         raise DecryptionError("the encrypted thumbnail is damaged") from error
+
+
+def seal_secret(data: bytes, context: str) -> bytes:
+    nonce = os.urandom(NONCE)
+    return nonce + _kek().encrypt(nonce, data, SECRET + context.encode())
+
+
+def open_secret(data: bytes, context: str) -> bytes:
+    try:
+        return _kek().decrypt(data[:NONCE], data[NONCE:], SECRET + context.encode())
+    except InvalidTag as error:
+        raise DecryptionError("the server key does not open this secret") from error
 
 
 def cipher_span(plain_size: int, start: int, end: int) -> tuple[int, int]:

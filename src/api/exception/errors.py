@@ -101,6 +101,15 @@ STATUS_BY_CODE = {
     "share_forbidden": status.HTTP_403_FORBIDDEN,
     "share_not_allowed": status.HTTP_403_FORBIDDEN,
     "share_quota_exceeded": status.HTTP_413_CONTENT_TOO_LARGE,
+    "dav_unauthorized": status.HTTP_401_UNAUTHORIZED,
+    "dav_bad_request": status.HTTP_400_BAD_REQUEST,
+    "dav_conflict": status.HTTP_409_CONFLICT,
+    "dav_not_allowed": status.HTTP_405_METHOD_NOT_ALLOWED,
+    "dav_precondition_failed": status.HTTP_412_PRECONDITION_FAILED,
+    "dav_locked": status.HTTP_423_LOCKED,
+    "dav_busy": status.HTTP_503_SERVICE_UNAVAILABLE,
+    "dav_pending": status.HTTP_503_SERVICE_UNAVAILABLE,
+    "dav_other_drive": status.HTTP_502_BAD_GATEWAY,
 }
 
 

@@ -93,6 +93,7 @@ from .user import (
     UserServiceUpdate,
     UserSessionServiceRead,
 )
+from .webdav import DrivePasswordServiceRead, DriveServiceRead
 
 __all__ = [
     "ActivityDayServiceRead",
@@ -172,4 +173,6 @@ __all__ = [
     "ShareServiceRead",
     "ShareServiceUpdate",
     "ShareUploadServiceRead",
+    "DrivePasswordServiceRead",
+    "DriveServiceRead",
 ]

@@ -8,6 +8,7 @@ from .refresh_token import RefreshTokenDB
 from .share import ShareLinkDB
 from .storage import StorageDB
 from .user import UserDB
+from .webdav import WebdavCredentialDB
 
 __all__ = [
     "ApiKeyDB",
@@ -20,4 +21,5 @@ __all__ = [
     "ShareLinkDB",
     "StorageDB",
     "UserDB",
+    "WebdavCredentialDB",
 ]

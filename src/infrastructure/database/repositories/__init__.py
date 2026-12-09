@@ -7,6 +7,7 @@ from .refresh_token import RefreshTokenRepository
 from .share import ShareRepository
 from .storage import StorageRepository
 from .user import UserRepository
+from .webdav import WebdavRepository
 
 __all__ = [
     "ApiKeyRepository",
@@ -18,4 +19,5 @@ __all__ = [
     "ShareRepository",
     "StorageRepository",
     "UserRepository",
+    "WebdavRepository",
 ]

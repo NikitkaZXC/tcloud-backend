@@ -121,7 +121,8 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
     "dashboard_hidden": [],
     "file_columns": {}
   },
-  "telegram": {"chat_folder": true}
+  "telegram": {"chat_folder": true},
+  "webdav": {"max_uploads": 4}
 }
 ```
 
@@ -177,6 +178,12 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
 
 A `chat_folder` change by root syncs the folder at once; a Telegram error is logged, the setting is saved anyway.
 For admin and user the key is just stored.
+
+### `webdav`: WebDAV drives, counts only for root
+
+| Key | Values | Default | What |
+|---|---|---|---|
+| `max_uploads` | integer `1`…`64` | `4` | WebDAV upload bodies one user may stream at once; more answer `503 dav_busy` with `Retry-After: 10` (flows/webdav.md "Uploads"). Read from root's settings on every `PUT` |
 
 ## Errors
 

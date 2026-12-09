@@ -89,6 +89,10 @@ class TelegramSettingsServiceRead(SettingsGroup):
     chat_folder: bool = True
 
 
+class WebdavSettingsServiceRead(SettingsGroup):
+    max_uploads: int = Field(default=4, ge=1, le=64)
+
+
 class SettingsServiceRead(SettingsGroup):
     uploads: UploadSettingsServiceRead = Field(
         default_factory=UploadSettingsServiceRead
@@ -102,6 +106,7 @@ class SettingsServiceRead(SettingsGroup):
     telegram: TelegramSettingsServiceRead = Field(
         default_factory=TelegramSettingsServiceRead
     )
+    webdav: WebdavSettingsServiceRead = Field(default_factory=WebdavSettingsServiceRead)
 
     def merged(self, patch: "SettingsServiceRead") -> "SettingsServiceRead":
         stored = self.model_dump(mode="json", exclude_unset=True)

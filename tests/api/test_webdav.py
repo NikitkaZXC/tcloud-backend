@@ -1,0 +1,388 @@
+from urllib.parse import quote
+from uuid import uuid7
+from xml.etree import ElementTree as ET
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+import main
+from src.application.services.drive import slug
+from src.application.services.webdav import junk
+from tests.api.conftest import settle
+
+D = "{DAV:}"
+PROPFIND = b'<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>'
+LOCKINFO = (
+    b'<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/>'
+    b"</D:lockscope><D:locktype><D:write/></D:locktype><D:owner>tester</D:owner>"
+    b"</D:lockinfo>"
+)
+
+
+@pytest.fixture
+async def dav():
+    client = AsyncClient(transport=ASGITransport(main.app), base_url="http://test")
+    yield client
+    await client.aclose()
+
+
+async def drive_of(api: AsyncClient, storage_id: str, login: str) -> tuple[str, tuple]:
+    drives = (await api.get("/webdav/drives")).json()
+    drive = next(item for item in drives if item["storage_id"] == storage_id)
+    secret = await api.get(f"/webdav/drives/{storage_id}/password")
+    assert secret.status_code == 200, secret.text
+    assert secret.json()["login"] == login
+    return drive["url"], (login, secret.json()["password"])
+
+
+def names(response) -> dict[str, dict]:
+    assert response.status_code == 207, response.text
+    found = {}
+    for item in ET.fromstring(response.content).findall(f"{D}response"):
+        props = {
+            child.tag.removeprefix(D): child
+            for stat in item.findall(f"{D}propstat")
+            if "200" in stat.find(f"{D}status").text
+            for child in stat.find(f"{D}prop")
+        }
+        found[item.find(f"{D}href").text] = props
+    return found
+
+
+async def listing(dav, url, auth, rest="", depth="1") -> dict[str, dict]:
+    response = await dav.request(
+        "PROPFIND", url + rest, auth=auth, headers={"Depth": depth}, content=PROPFIND
+    )
+    return names(response)
+
+
+async def put(dav, url, auth, rest, data: bytes, **headers):
+    return await dav.put(url + rest, auth=auth, content=data, headers=headers)
+
+
+@pytest.fixture
+async def root_drive(client, storage, dav):
+    url, auth = await drive_of(client, storage["id"], "root")
+    return url, auth
+
+
+async def test_options_need_no_auth_and_everything_else_does(dav, root_drive):
+    url, auth = root_drive
+    options = await dav.options(url)
+    assert options.status_code == 200
+    assert options.headers["DAV"] == "1, 2"
+    missing = await dav.request("PROPFIND", url, headers={"Depth": "0"})
+    assert missing.status_code == 401
+    assert missing.headers["WWW-Authenticate"].startswith("Basic")
+    wrong = await dav.request("PROPFIND", url, auth=("root", "nope"))
+    assert wrong.status_code == 401
+    other = await dav.request("PROPFIND", "/dav/unknown/", auth=auth)
+    assert other.status_code == 401
+    root = await listing(dav, url, auth, depth="0")
+    assert list(root) == [url]
+    assert "collection" in [
+        child.tag.removeprefix(D) for child in root[url]["resourcetype"]
+    ]
+
+
+async def test_drive_names_are_stable_slugs_and_passwords_regenerate(
+    client, storage, dav
+):
+    drives = (await client.get("/webdav/drives")).json()
+    drive = next(item for item in drives if item["storage_id"] == storage["id"])
+    assert drive["name"] == "фото"
+    assert drive["url"] == f"/dav/{quote('фото')}/"
+    assert drive["has_password"] is True
+    renamed = await client.patch(f"/storages/{storage['id']}", json={"name": "Other"})
+    assert renamed.status_code == 200, renamed.text
+    again = (await client.get("/webdav/drives")).json()
+    assert drive in again or any(item["name"] == "фото" for item in again)
+    url, auth = await drive_of(client, storage["id"], "root")
+    assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 207
+    fresh = await client.post(f"/webdav/drives/{storage['id']}/password")
+    assert fresh.json()["password"] != auth[1]
+    assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 401
+    new_auth = ("ROOT", fresh.json()["password"])
+    assert (await dav.request("PROPFIND", url, auth=new_auth)).status_code == 207
+
+
+async def test_put_is_pending_then_done_and_range_get(client, storage, root_drive, dav):
+    url, auth = root_drive
+    data = bytes(range(256)) * 40
+    created = await put(dav, url, auth, "doc.bin", data)
+    assert created.status_code == 201, created.text
+    shown = await listing(dav, url, auth)
+    entry = shown[url + "doc.bin"]
+    assert entry["getcontentlength"].text == str(len(data))
+    own = await dav.get(url + "doc.bin", auth=auth)
+    assert own.status_code in (200, 503)
+    await settle(main.app.state.runtime.store)
+    store = main.app.state.runtime.store
+    shown = await listing(dav, url, auth)
+    assert url + "doc.bin" in shown
+    assert await store.dav_pending(storage["id"]) == {}
+    body = await dav.get(url + "doc.bin", auth=auth)
+    assert body.status_code == 200 and body.content == data
+    part = await dav.get(url + "doc.bin", auth=auth, headers={"Range": "bytes=10-19"})
+    assert part.status_code == 206 and part.content == data[10:20]
+    assert part.headers["Content-Range"] == f"bytes 10-19/{len(data)}"
+    head = await dav.head(url + "doc.bin", auth=auth)
+    assert head.headers["Content-Length"] == str(len(data))
+    replaced = await put(dav, url, auth, "doc.bin", b"new")
+    assert replaced.status_code == 204
+    await settle(store)
+    assert (await dav.get(url + "doc.bin", auth=auth)).content == b"new"
+
+
+async def test_finder_chunked_put_uses_expected_length(client, root_drive, dav):
+    url, auth = root_drive
+
+    async def chunks():
+        yield b"abc"
+        yield b"def"
+
+    response = await dav.put(
+        url + "finder.txt",
+        auth=auth,
+        content=chunks(),
+        headers={"X-Expected-Entity-Length": "6"},
+    )
+    assert response.status_code == 201, response.text
+    await settle(main.app.state.runtime.store)
+    assert (await dav.get(url + "finder.txt", auth=auth)).content == b"abcdef"
+    missing = await dav.put(url + "none.txt", auth=auth, content=chunks())
+    assert missing.status_code == 411
+
+
+async def test_failed_pipeline_entry_disappears(client, storage, root_drive, dav):
+    url, auth = root_drive
+    store = main.app.state.runtime.store
+    task_id = uuid7()
+    await store.create({"id": task_id, "status": "queued", "path": "x"})
+    await store.keep_dav_pending(
+        storage["id"],
+        "ghost.bin",
+        {"task": str(task_id), "size": 5, "user": "someone", "at": 1.0},
+    )
+    assert url + "ghost.bin" in await listing(dav, url, auth)
+    pending = await dav.get(url + "ghost.bin", auth=auth)
+    assert pending.status_code == 503 and pending.headers["Retry-After"]
+    await store.update(task_id, status="failed")
+    assert url + "ghost.bin" not in await listing(dav, url, auth)
+    assert await store.dav_pending(storage["id"]) == {}
+
+
+async def test_zero_byte_put_is_a_placeholder(client, root_drive, dav):
+    url, auth = root_drive
+    assert (await put(dav, url, auth, "empty.txt", b"")).status_code == 201
+    shown = await listing(dav, url, auth)
+    assert shown[url + "empty.txt"]["getcontentlength"].text == "0"
+    got = await dav.get(url + "empty.txt", auth=auth)
+    assert got.status_code == 200 and got.content == b""
+    assert (await dav.delete(url + "empty.txt", auth=auth)).status_code == 204
+    assert url + "empty.txt" not in await listing(dav, url, auth)
+
+
+async def test_os_junk_is_accepted_and_discarded(client, root_drive, dav):
+    url, auth = root_drive
+    for name in (".DS_Store", "._photo.jpg", "Thumbs.db", "desktop.ini"):
+        response = await put(dav, url, auth, name, b"junk")
+        assert response.status_code == 201
+    assert (await dav.request("MKCOL", url + ".Trashes", auth=auth)).status_code == 201
+    assert (await dav.delete(url + ".DS_Store", auth=auth)).status_code == 204
+    assert (await dav.get(url + ".DS_Store", auth=auth)).status_code == 404
+    assert list(await listing(dav, url, auth)) == [url]
+    assert (
+        await main.app.state.runtime.store.user_task_ids(
+            (await client.get("/users/me")).json()["id"]
+        )
+        == []
+    )
+
+
+def test_junk_and_slug_rules():
+    assert junk("a/.DS_Store") and junk("._x") and junk("THUMBS.DB")
+    assert not junk("photo.jpg") and not junk("a/b.txt")
+    assert slug("Мои Фото!") == "мои-фото"
+    assert slug("***") == "storage"
+
+
+async def test_mkcol_move_and_delete(client, root_drive, dav):
+    url, auth = root_drive
+    assert (await dav.request("MKCOL", url + "a", auth=auth)).status_code == 201
+    assert (await dav.request("MKCOL", url + "a", auth=auth)).status_code == 405
+    assert (await dav.request("MKCOL", url + "x/y", auth=auth)).status_code == 409
+    assert (await put(dav, url, auth, "a/one.txt", b"one")).status_code == 201
+    assert (await put(dav, url, auth, "two.txt", b"two")).status_code == 201
+    await settle(main.app.state.runtime.store)
+    renamed = await dav.request(
+        "MOVE",
+        url + "a/one.txt",
+        auth=auth,
+        headers={"Destination": f"http://test{url}a/uno.txt"},
+    )
+    assert renamed.status_code == 201, renamed.text
+    assert (await dav.get(url + "a/uno.txt", auth=auth)).content == b"one"
+    blocked = await dav.request(
+        "MOVE",
+        url + "two.txt",
+        auth=auth,
+        headers={"Destination": f"{url}a/uno.txt", "Overwrite": "F"},
+    )
+    assert blocked.status_code == 412
+    over = await dav.request(
+        "MOVE", url + "two.txt", auth=auth, headers={"Destination": f"{url}a/uno.txt"}
+    )
+    assert over.status_code == 204
+    assert (await dav.get(url + "a/uno.txt", auth=auth)).content == b"two"
+    folder = await dav.request(
+        "MOVE", url + "a", auth=auth, headers={"Destination": f"{url}b/"}
+    )
+    assert folder.status_code == 201
+    assert (await dav.get(url + "b/uno.txt", auth=auth)).content == b"two"
+    assert (await dav.get(url + "a/uno.txt", auth=auth)).status_code == 404
+    other = await dav.request(
+        "MOVE", url + "b", auth=auth, headers={"Destination": "/dav/elsewhere/b"}
+    )
+    assert other.status_code == 502
+    inside = await dav.request(
+        "MOVE", url + "b", auth=auth, headers={"Destination": f"{url}b/c"}
+    )
+    assert inside.status_code == 409
+    assert (await dav.delete(url + "b", auth=auth)).status_code == 204
+    assert list(await listing(dav, url, auth)) == [url]
+    copy = await dav.request("COPY", url, auth=auth, headers={"Destination": f"{url}c"})
+    assert copy.status_code == 501
+
+
+async def test_lock_flow(client, root_drive, dav):
+    url, auth = root_drive
+    locked = await dav.request("LOCK", url + "note.txt", auth=auth, content=LOCKINFO)
+    assert locked.status_code == 201, locked.text
+    token = locked.headers["Lock-Token"]
+    assert token.startswith("<opaquelocktoken:")
+    again = await dav.request("LOCK", url + "note.txt", auth=auth, content=LOCKINFO)
+    assert again.status_code == 423
+    blocked = await put(dav, url, auth, "note.txt", b"hi")
+    assert blocked.status_code == 423
+    allowed = await put(dav, url, auth, "note.txt", b"hi", If=f"({token})")
+    assert allowed.status_code == 201
+    refreshed = await dav.request(
+        "LOCK",
+        url + "note.txt",
+        auth=auth,
+        headers={"If": f"({token})", "Timeout": "Second-60"},
+    )
+    assert refreshed.status_code == 200
+    assert b"Second-60" in refreshed.content
+    wrong = await dav.request(
+        "UNLOCK", url + "note.txt", auth=auth, headers={"Lock-Token": "<x>"}
+    )
+    assert wrong.status_code == 409
+    unlocked = await dav.request(
+        "UNLOCK", url + "note.txt", auth=auth, headers={"Lock-Token": token}
+    )
+    assert unlocked.status_code == 204
+    await settle(main.app.state.runtime.store)
+    assert (await put(dav, url, auth, "note.txt", b"bye")).status_code == 204
+    patched = await dav.request(
+        "PROPPATCH",
+        url + "note.txt",
+        auth=auth,
+        content=(
+            b'<?xml version="1.0"?><D:propertyupdate xmlns:D="DAV:" xmlns:Z="urn:x">'
+            b"<D:set><D:prop><Z:Win32LastModifiedTime>x</Z:Win32LastModifiedTime>"
+            b"</D:prop></D:set></D:propertyupdate>"
+        ),
+    )
+    assert patched.status_code == 207
+    evil = await dav.request(
+        "PROPFIND",
+        url,
+        auth=auth,
+        content=b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><x>&a;</x>',
+    )
+    assert evil.status_code == 400
+
+
+async def test_grantee_sees_only_the_granted_subtree(
+    client, storage, root_drive, dav, make_user
+):
+    url, auth = root_drive
+    for folder in ("a", "a/b"):
+        assert (await dav.request("MKCOL", url + folder, auth=auth)).status_code == 201
+    assert (await put(dav, url, auth, "a/b/in.txt", b"in")).status_code == 201
+    assert (await put(dav, url, auth, "a/out.txt", b"out")).status_code == 201
+    await settle(main.app.state.runtime.store)
+    grant = {
+        "path": f"tcloud/{storage['id']}/a/b",
+        "recursive": True,
+        "can_read": True,
+        "can_upload": False,
+        "can_delete": False,
+    }
+    reader = await make_user("reader", "user", grant)
+    reader_url, reader_auth = await drive_of(reader, storage["id"], "reader")
+    assert reader_url == url
+    assert list(await listing(dav, url, reader_auth)) == [url, url + "a/"]
+    assert list(await listing(dav, url, reader_auth, "a/")) == [
+        url + "a/",
+        url + "a/b/",
+    ]
+    assert (await dav.get(url + "a/out.txt", auth=reader_auth)).status_code == 404
+    assert (await dav.get(url + "a/b/in.txt", auth=reader_auth)).content == b"in"
+    denied = await put(dav, url, reader_auth, "a/b/new.txt", b"x")
+    assert denied.status_code == 403
+    assert (await dav.delete(url + "a/b/in.txt", auth=reader_auth)).status_code == 403
+    grants = (await client.get(f"/users/{reader.user_id}/grants")).json()
+    removed = await client.delete(f"/users/{reader.user_id}/grants/{grants[0]['id']}")
+    assert removed.status_code == 204
+    assert (await dav.request("PROPFIND", url, auth=reader_auth)).status_code == 401
+
+
+async def test_blocked_user_and_deleted_storage_lose_the_drive(
+    client, storage, dav, make_user
+):
+    owner = await make_user("owner")
+    created = await owner.post("/storages", json={"name": "Mine"})
+    assert created.status_code == 201, created.text
+    mine = created.json()["id"]
+    url, auth = await drive_of(owner, mine, "owner")
+    assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 207
+    assert (
+        await client.patch(f"/users/{owner.user_id}", json={"blocked": True})
+    ).status_code == 200
+    assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 401
+    assert (
+        await client.patch(f"/users/{owner.user_id}", json={"blocked": False})
+    ).status_code == 200
+    assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 207
+    assert (await client.delete(f"/storages/{mine}")).status_code == 204
+    assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 401
+
+
+async def test_wrong_passwords_back_off_per_ip_and_login(root_drive, dav):
+    url, auth = root_drive
+    codes = [
+        (await dav.request("PROPFIND", url, auth=("root", f"bad{index}"))).status_code
+        for index in range(8)
+    ]
+    assert codes[:5] == [401] * 5
+    assert 429 in codes
+    blocked = await dav.request("PROPFIND", url, auth=auth)
+    assert blocked.status_code == 429 and blocked.headers["Retry-After"]
+
+
+async def test_upload_concurrency_limit(client, root_drive, dav):
+    url, auth = root_drive
+    changed = await client.patch(
+        "/account/settings", json={"webdav": {"max_uploads": 1}}
+    )
+    assert changed.status_code == 200, changed.text
+    me = (await client.get("/users/me")).json()
+    store = main.app.state.runtime.store
+    member = await store.take_slot("dav_uploads", me["id"], 1)
+    busy = await put(dav, url, auth, "busy.txt", b"busy")
+    assert busy.status_code == 503 and busy.headers["Retry-After"] == "10"
+    await store.drop_slot("dav_uploads", me["id"], member)
+    assert (await put(dav, url, auth, "busy.txt", b"busy")).status_code == 201
