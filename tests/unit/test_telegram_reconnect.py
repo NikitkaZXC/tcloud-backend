@@ -2,6 +2,7 @@ import pytest
 
 from src.infrastructure.integrations import TelegramUnavailableError
 from src.infrastructure.integrations.telegram import client as telegram
+from tests.fakes import OpenGuard
 
 
 class FlakyTelethon:
@@ -32,6 +33,7 @@ class FlakyTelethon:
 
 def make(fake: FlakyTelethon) -> telegram.TelegramClient:
     client = telegram.TelegramClient.__new__(telegram.TelegramClient)
+    client.guard = OpenGuard()
     client._client = fake
     client._wanted = True
     return client

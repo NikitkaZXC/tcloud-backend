@@ -16,7 +16,6 @@ from src.application.exception import (
     OffsetMismatchError,
     PathConflictError,
     ScanBypassForbiddenError,
-    SendQuotaExceededError,
     SessionNotAuthorizedError,
     SizeMismatchError,
     TaskFinishedError,
@@ -40,6 +39,14 @@ from src.application.schemas import (
     UploadSessionServiceRead,
 )
 from src.application.services.access import allowed, require_upload
+from src.application.services.quota import (
+    check_send,
+    check_upload_volume,
+    counts_volume,
+    record_send,
+    record_upload_volume,
+    send_parts,
+)
 from src.application.services.storage import StorageService, root_settings
 from src.application.services.task import TaskService
 from src.application.services.temp import (
@@ -252,6 +259,8 @@ class UploadService:
                 "callback_url": data.callback_url,
                 "url": data.url,
                 "size": data.size,
+                "quota_parts": send_parts(data.size, encrypt),
+                "volume": counts_volume(actor, data.force_scan),
                 "limit": limit,
                 "readable": readable,
                 "file": str(temp_path(path)),
@@ -268,43 +277,27 @@ class UploadService:
             )
             await self._store.create(task)
             return task, False
-        await self._check_send(actor, data.force_scan)
+        await self._check_send(actor, task)
         if not await self._store.lock_path(path, task["id"]):
             raise UploadInProgressError(f"{path} is already being uploaded")
         return task, True
 
-    @staticmethod
-    def _send_rules(actor: Actor, public: bool = False) -> tuple:
-        if (
-            actor.role == UserRole.ROOT and not public
-        ) or not settings.rate_limit.ENABLED:
-            return ()
-        return (
-            ("telegram_send_minute", settings.rate_limit.TELEGRAM_SEND_MINUTE_USER),
-            ("telegram_send_day", settings.rate_limit.TELEGRAM_SEND_DAY_USER),
+    async def _check_send(self, actor: Actor, task: dict) -> None:
+        params = task["params"]
+        public = params.get("force_scan", False)
+        limits = self._runtime.rate_limits
+        await check_send(limits, actor, public, params.get("quota_parts", 1))
+        await check_upload_volume(
+            limits, self._runtime.guard, actor, params.get("size"), public
         )
 
-    async def _check_send(self, actor: Actor, public: bool = False) -> None:
-        for scope, rule in self._send_rules(actor, public):
-            count, retry_after = await self._runtime.rate_limits.hit(
-                f"{scope}:user:{actor.user_id}", rule.limit, rule.window, False
-            )
-            if count > rule.limit:
-                raise SendQuotaExceededError(
-                    f"at most {rule.limit} uploads to Telegram per {rule.window} s",
-                    retry_after=max(retry_after, 1),
-                    limit=rule.limit,
-                    window=rule.window,
-                )
-
-    async def _record_send(self, actor: Actor, public: bool = False) -> None:
-        for scope, rule in self._send_rules(actor, public):
-            try:
-                await self._runtime.rate_limits.hit(
-                    f"{scope}:user:{actor.user_id}", rule.limit, rule.window
-                )
-            except Exception:
-                logger.exception("Telegram send quota not recorded: scope={}", scope)
+    async def _record_send(self, actor: Actor, task: dict) -> None:
+        params = task["params"]
+        limits = self._runtime.rate_limits
+        public = params.get("force_scan", False)
+        await record_send(limits, actor, public, params.get("quota_parts", 1))
+        if params.get("volume"):
+            await record_upload_volume(limits, actor.user_id, params.get("size"))
 
     async def _take_disk_slot(self, task: dict) -> None:
         if not await self._store.take_disk_slot(task["id"]):
@@ -325,7 +318,7 @@ class UploadService:
         except BaseException:
             await self._drop_upload(task)
             raise
-        await self._record_send(actor, task["params"].get("force_scan", False))
+        await self._record_send(actor, task)
         return await self._tasks.get(task["id"], actor)
 
     async def upload(
@@ -550,7 +543,7 @@ class UploadService:
             await self._hold_url(actor, task)
             await self._store.create(task)
             await start_task(self._runtime, task, UploadQueue.DOWNLOAD, 0)
-            await self._record_send(actor)
+            await self._record_send(actor, task)
         return await self._tasks.get(task["id"], actor)
 
     async def cancel(self, actor: Actor, task_id: UUID) -> TaskServiceRead:
@@ -590,7 +583,7 @@ class UploadService:
         if task["status"] not in (TaskStatus.FAILED, TaskStatus.CANCELLED):
             raise TaskNotRetryableError("only failed or cancelled tasks can be retried")
         await self._check_active()
-        await self._check_send(actor)
+        await self._check_send(actor, task)
         if not await self._store.lock_path(task["path"], task_id):
             raise UploadInProgressError(f"{task['path']} is already being uploaded")
         await self._hold_url(actor, task)
@@ -616,7 +609,7 @@ class UploadService:
             committed=False,
         )
         await start_task(self._runtime, task, UploadQueue.DOWNLOAD, generation)
-        await self._record_send(actor)
+        await self._record_send(actor, task)
         return await self._tasks.get(task_id, actor)
 
     async def create_batch(

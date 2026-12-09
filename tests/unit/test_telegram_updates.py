@@ -4,6 +4,7 @@ from telethon import events
 from telethon.tl import types
 
 from src.infrastructure.integrations.telegram import client as telegram
+from tests.fakes import OpenGuard
 
 
 class FakeTelethon:
@@ -22,6 +23,7 @@ class FakeTelethon:
 async def watched():
     fake = FakeTelethon()
     client = telegram.TelegramClient.__new__(telegram.TelegramClient)
+    client.guard = OpenGuard()
     client._client, client._me_id = fake, 42
     seen = []
 

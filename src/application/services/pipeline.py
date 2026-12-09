@@ -17,6 +17,7 @@ from src.application.schemas import SKIPPED, caption_token, task_warning
 from src.application.services.access import require_upload, visible
 from src.application.services.archive import build_archive
 from src.application.services.file import layout
+from src.application.services.quota import record_send, record_upload_volume
 from src.application.services.storage import root_settings
 from src.application.services.temp import remove_task_files, temp_path
 from src.application.services.user_auth import current_actor
@@ -38,6 +39,7 @@ from src.infrastructure.enums import (
     UploadQueue,
 )
 from src.infrastructure.integrations import (
+    Action,
     ScannerUnavailableError,
     SentFile,
     TelegramFloodWaitError,
@@ -254,6 +256,10 @@ class UploadPipeline:
             raise
         await asyncio.gather(*filter(None, [usage["save"]]), return_exceptions=True)
         size = Path(params["file"]).stat().st_size
+        if params.get("volume") and params.get("size") is None:
+            await record_upload_volume(
+                self._runtime.rate_limits, task.get("user_id"), size
+            )
         await self._store.use_disk(
             task["id"], task.get("user_id"), size * factor, settings.upload.LOCK_TTL
         )
@@ -514,8 +520,9 @@ class UploadPipeline:
 
     async def _send_to_telegram(self, task: dict, **kwargs):
         telegram = await self._runtime.telegram()
+        guard = self._runtime.guard
         while True:
-            pause = self._runtime.telegram_resume_at - time.monotonic()
+            pause = await guard.paused(Action.SEND)
             if pause > 0:
                 await self._wait(task, "flood_wait", pause)
                 continue
@@ -526,9 +533,8 @@ class UploadPipeline:
             except TelegramFloodWaitError as error:
                 if error.seconds > settings.telegram.FLOOD_MAX_WAIT:
                     raise
-                self._runtime.telegram_resume_at = max(
-                    self._runtime.telegram_resume_at, time.monotonic() + error.seconds
-                )
+                if not await guard.paused(Action.SEND):
+                    await guard.flood(Action.SEND, error.seconds)
                 logger.warning(
                     "Telegram flood wait {} s: all uploads paused", error.seconds
                 )
@@ -556,6 +562,14 @@ class UploadPipeline:
             spans = sending["spans"]
         else:
             spans = await self._spans(telegram, path, bool(header))
+            extra = len(spans) - task["params"].get("quota_parts", 1)
+            if extra > 0:
+                await record_send(
+                    self._runtime.rate_limits,
+                    actor,
+                    task["params"].get("force_scan", False),
+                    extra,
+                )
         parted = len(spans) > 1
         as_file = prepared["as_file"] or parted
         warnings = prepared["warnings"]
@@ -825,7 +839,7 @@ class UploadPipeline:
             self.progress(task["id"], done)
 
         try:
-            pause = self._runtime.telegram_resume_at - time.monotonic()
+            pause = await self._runtime.guard.paused(Action.DOWNLOAD)
             if pause > 0:
                 await self._wait(task, "flood_wait", pause)
             warnings = await build_archive(

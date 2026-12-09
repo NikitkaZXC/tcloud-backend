@@ -11,6 +11,7 @@ from src.infrastructure.integrations import (
 from src.infrastructure.integrations.telegram import client as telegram
 from src.infrastructure.integrations.telegram.exception import ChannelCheckError
 from src.infrastructure.integrations.telegram.login import TelegramLogin
+from tests.fakes import OpenGuard
 
 
 class FakeTelethon:
@@ -75,6 +76,7 @@ class FakeTelethon:
 
 def make(fake: FakeTelethon) -> telegram.TelegramClient:
     client = telegram.TelegramClient.__new__(telegram.TelegramClient)
+    client.guard = OpenGuard()
     client._client = fake
     client._wanted = True
     client._pinged = None

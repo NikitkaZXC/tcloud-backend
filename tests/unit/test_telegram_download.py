@@ -13,6 +13,7 @@ from src.infrastructure.integrations.telegram.client import (
     photo_size,
 )
 from src.infrastructure.media import Media
+from tests.fakes import OpenGuard
 
 SIZES = [
     types.PhotoStrippedSize("i", b"\x01\x08\x08"),
@@ -76,6 +77,7 @@ class FakeTelethon:
 
 def _client(fake: FakeTelethon) -> telegram.TelegramClient:
     client = telegram.TelegramClient.__new__(telegram.TelegramClient)
+    client.guard = OpenGuard()
     client._client = fake
     return client
 

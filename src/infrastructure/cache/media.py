@@ -2,7 +2,7 @@ import asyncio
 import time
 from collections import OrderedDict
 
-from src.infrastructure.integrations import TelegramMessageGoneError
+from src.infrastructure.integrations.telegram.exception import TelegramMessageGoneError
 
 MEDIA_TTL = 90.0
 MEDIA_MAX = 2000

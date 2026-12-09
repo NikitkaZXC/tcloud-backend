@@ -1,0 +1,98 @@
+from uuid import UUID
+
+from loguru import logger
+
+from src.application.exception import DailyUploadLimitError, SendQuotaExceededError
+from src.application.schemas import Actor
+from src.config import settings
+from src.infrastructure.cache import RateLimitStore
+from src.infrastructure.enums import UserRole
+from src.infrastructure.integrations import TelegramGuard
+from src.infrastructure.limits import file_limit
+from src.infrastructure.security import cipher_size
+
+DAY = 86400
+GiB = 1024**3
+
+
+def send_rules(actor: Actor, public: bool = False) -> tuple:
+    if (actor.role == UserRole.ROOT and not public) or not settings.rate_limit.ENABLED:
+        return ()
+    return (
+        ("telegram_send_minute", settings.rate_limit.TELEGRAM_SEND_MINUTE_USER),
+        ("telegram_send_day", settings.rate_limit.TELEGRAM_SEND_DAY_USER),
+    )
+
+
+def send_parts(size: int | None, encrypt: bool) -> int:
+    if not size:
+        return 1
+    stored = cipher_size(size) if encrypt else size
+    return max(1, -(-stored // file_limit(False)))
+
+
+async def check_send(
+    limits: RateLimitStore, actor: Actor, public: bool = False, parts: int = 1
+) -> None:
+    for scope, rule in send_rules(actor, public):
+        count, retry_after = await limits.hit(
+            f"{scope}:user:{actor.user_id}", rule.limit, rule.window, False, parts
+        )
+        if count > rule.limit:
+            raise SendQuotaExceededError(
+                f"at most {rule.limit} Telegram messages per {rule.window} s",
+                retry_after=max(retry_after, 1),
+                limit=rule.limit,
+                window=rule.window,
+            )
+
+
+async def record_send(
+    limits: RateLimitStore, actor: Actor, public: bool = False, parts: int = 1
+) -> None:
+    for scope, rule in send_rules(actor, public):
+        try:
+            await limits.hit(
+                f"{scope}:user:{actor.user_id}", rule.limit, rule.window, True, parts
+            )
+        except Exception:
+            logger.exception("Telegram send quota not recorded: scope={}", scope)
+
+
+def counts_volume(actor: Actor, public: bool = False) -> bool:
+    return public or not actor.is_admin
+
+
+async def check_upload_volume(
+    limits: RateLimitStore,
+    guard: TelegramGuard,
+    actor: Actor,
+    size: int | None,
+    public: bool = False,
+) -> None:
+    if not counts_volume(actor, public):
+        return
+    limit = int((await guard.config()).daily_upload_gb * GiB)
+    if not limit:
+        return
+    allowed, used, retry_after = await limits.volume(
+        f"upload_bytes:user:{actor.user_id}", size or 0, limit, DAY
+    )
+    if not allowed:
+        raise DailyUploadLimitError(
+            f"at most {limit} bytes can be uploaded in 24 hours",
+            retry_after=max(retry_after, 1),
+            limit=limit,
+            used=used,
+        )
+
+
+async def record_upload_volume(
+    limits: RateLimitStore, user_id: UUID | str, size: int | None
+) -> None:
+    if not size:
+        return
+    try:
+        await limits.volume(f"upload_bytes:user:{user_id}", size, 0, DAY, True)
+    except Exception:
+        logger.exception("Daily upload volume not recorded: user={}", user_id)

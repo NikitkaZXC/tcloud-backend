@@ -7,8 +7,11 @@ from sqlalchemy.pool import NullPool
 
 from src.config import settings
 from src.infrastructure.background.disk import DiskBudget, MiB
-from src.infrastructure.cache import TaskStore, create_redis
-from src.infrastructure.integrations.telegram import TelegramUnauthorizedError
+from src.infrastructure.cache import RateLimitStore, TaskStore, create_redis
+from src.infrastructure.integrations.telegram import (
+    TelegramGuard,
+    TelegramUnauthorizedError,
+)
 
 PROBE_TIMEOUT = 10
 
@@ -32,7 +35,8 @@ class WorkerRuntime:
         self.disk = DiskBudget(
             settings.upload.TMP_DIR, settings.upload.MIN_FREE_DISK_MB * MiB
         )
-        self.telegram_resume_at = 0.0
+        self.guard: TelegramGuard | None = None
+        self.rate_limits: RateLimitStore | None = None
         self.handoff_lock: asyncio.Lock | None = None
 
     def run(self, coroutine: Coroutine):
@@ -59,6 +63,8 @@ class WorkerRuntime:
             )
             self._redis = create_redis()
             self.store = TaskStore(self._redis)
+            self.guard = TelegramGuard(self._redis)
+            self.rate_limits = RateLimitStore(self._redis)
             self.disk.store = self.store
             self.scanner = self._make_scanner()
             self.handoff_lock = asyncio.Lock()
@@ -123,3 +129,4 @@ class WorkerRuntime:
         loop.call_soon_threadsafe(loop.stop)
         self._telegram = self._telegram_lock = self._redis = None
         self.engine = self.session_factory = self.store = self.scanner = None
+        self.guard = self.rate_limits = None

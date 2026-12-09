@@ -1,6 +1,7 @@
 from telethon import functions, types
 
 from src.infrastructure.integrations.telegram import client as telegram
+from tests.fakes import OpenGuard
 
 
 class FakeFolders:
@@ -17,6 +18,7 @@ class FakeFolders:
 
 def _folder_client(fake: FakeFolders, premium: bool = False) -> telegram.TelegramClient:
     client = telegram.TelegramClient.__new__(telegram.TelegramClient)
+    client.guard = OpenGuard()
     client._client = fake
 
     async def entity(chat_id):

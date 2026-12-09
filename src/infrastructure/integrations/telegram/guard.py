@@ -1,0 +1,385 @@
+import asyncio
+import json
+import time
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
+from enum import StrEnum
+from secrets import token_hex
+
+from loguru import logger
+from pydantic import BaseModel, Field, ValidationError
+from redis.asyncio import Redis
+
+from src.config import settings
+from src.infrastructure.cache.factory import create_redis
+from src.infrastructure.cache.limits import RateLimitStore
+from src.infrastructure.integrations.telegram.exception import (
+    TelegramBusyError,
+    TelegramDailyLimitError,
+    TelegramFloodWaitError,
+    TelegramPausedError,
+)
+from src.infrastructure.limits import FLOOD_SLEEP_THRESHOLD
+
+
+class Action(StrEnum):
+    SEND = "send"
+    DELETE = "delete"
+    EDIT = "edit"
+    CREATE = "create"
+    DOWNLOAD = "download"
+    READ = "read"
+
+
+WRITES = (Action.SEND, Action.DELETE, Action.EDIT, Action.CREATE)
+PACED = (Action.SEND, Action.DELETE, Action.EDIT, Action.READ)
+DAY = 86400
+HOUR = 3600
+FLOODS_KEPT = 50
+CONFIG_TTL = 5.0
+DOWNLOAD_LEASE = 60
+DOWNLOAD_WAIT = 60.0
+POLL = 0.25
+GiB = 1024**3
+
+BACKGROUND: ContextVar[bool] = ContextVar("telegram_background", default=False)
+
+
+@contextmanager
+def background():
+    token = BACKGROUND.set(True)
+    try:
+        yield
+    finally:
+        BACKGROUND.reset(token)
+
+
+class GuardConfig(BaseModel):
+    send_per_minute: int = Field(20, ge=1, le=600)
+    delete_per_minute: int = Field(30, ge=1, le=600)
+    edit_per_minute: int = Field(10, ge=1, le=600)
+    read_per_minute: int = Field(300, ge=0, le=6000)
+    create_per_day: int = Field(10, ge=0, le=100)
+    downloads: int = Field(8, ge=1, le=64)
+    background_slowdown: float = Field(2.0, ge=1.0, le=20.0)
+    cooldown_seconds: int = Field(600, ge=0, le=DAY)
+    account_wide_seconds: int = Field(30, ge=1, le=DAY)
+    breaker_seconds: int = Field(300, ge=1, le=DAY)
+    breaker_floods: int = Field(3, ge=1, le=100)
+    breaker_cooldown_seconds: int = Field(21600, ge=60, le=7 * DAY)
+    daily_upload_gb: float = Field(50, ge=0)
+
+    def per_minute(self, action: Action) -> int:
+        return getattr(self, f"{action}_per_minute")
+
+
+ACQUIRE = """
+local now_t = redis.call('TIME')
+local now = tonumber(now_t[1]) * 1000 + math.floor(tonumber(now_t[2]) / 1000)
+local pause = redis.call('PTTL', KEYS[3])
+if pause > 0 then return {1, pause} end
+local background = ARGV[2] == '1'
+local tripped = redis.call('EXISTS', KEYS[5]) == 1
+if background and tripped then return {2, redis.call('PTTL', KEYS[5])} end
+local interval = math.ceil(tonumber(ARGV[1]))
+if tripped or redis.call('EXISTS', KEYS[4]) == 1 then interval = interval * 2 end
+local nxt = tonumber(redis.call('GET', KEYS[1]) or '0')
+if background then
+    local at = math.max(nxt, tonumber(redis.call('GET', KEYS[2]) or '0'))
+    if at > now then return {3, at - now} end
+    local slow = math.floor(interval * tonumber(ARGV[3]))
+    redis.call('SET', KEYS[1], now + interval, 'PX', interval + 60000)
+    redis.call('SET', KEYS[2], now + slow, 'PX', slow + 60000)
+    return {0, 0}
+end
+local at = math.max(nxt, now)
+redis.call('SET', KEYS[1], at + interval, 'PX', at + interval - now + 60000)
+return {0, at - now}
+"""
+
+LEASE = """
+local now_t = redis.call('TIME')
+local now = tonumber(now_t[1]) * 1000 + math.floor(tonumber(now_t[2]) / 1000)
+local pause = redis.call('PTTL', KEYS[2])
+if pause > 0 then return {1, pause} end
+local background = ARGV[5] == '1'
+if background and redis.call('EXISTS', KEYS[3]) == 1 then
+    return {2, redis.call('PTTL', KEYS[3])}
+end
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)
+local cap = tonumber(background and ARGV[2] or ARGV[1])
+if redis.call('ZCARD', KEYS[1]) >= cap then return {3, 0} end
+local ttl = tonumber(ARGV[4])
+redis.call('ZADD', KEYS[1], now + ttl, ARGV[3])
+redis.call('PEXPIRE', KEYS[1], ttl)
+return {0, 0}
+"""
+
+PAUSE = """
+local ms = tonumber(ARGV[1])
+if redis.call('PTTL', KEYS[1]) < ms then
+    redis.call('SET', KEYS[1], ARGV[2], 'PX', ms)
+end
+redis.call('SET', KEYS[2], 1, 'PX', ms + tonumber(ARGV[3]))
+"""
+
+
+class TelegramGuard:
+    def __init__(self, redis: Redis | None = None) -> None:
+        self._redis = redis
+        self._owned = redis is None
+        self._config: tuple[float, GuardConfig] | None = None
+        self._prefix = f"{settings.redis.PREFIX}:tg_guard"
+
+    @property
+    def redis(self) -> Redis:
+        if self._redis is None:
+            self._redis = create_redis()
+        return self._redis
+
+    async def close(self) -> None:
+        if self._owned and self._redis is not None:
+            redis, self._redis = self._redis, None
+            await redis.aclose()
+
+    def _key(self, *parts: str) -> str:
+        return ":".join((self._prefix, *parts))
+
+    async def config(self) -> GuardConfig:
+        if self._config and time.monotonic() - self._config[0] < CONFIG_TTL:
+            return self._config[1]
+        stored = await self.redis.get(self._key("config"))
+        try:
+            config = GuardConfig.model_validate_json(stored or "{}")
+        except ValidationError:
+            logger.warning("Telegram guard config in Redis is invalid, defaults used")
+            config = GuardConfig()
+        self._config = (time.monotonic(), config)
+        return config
+
+    async def update_config(self, values: dict) -> GuardConfig:
+        config = (await self.config()).model_copy(update=values)
+        config = GuardConfig.model_validate(config.model_dump())
+        await self.redis.set(self._key("config"), config.model_dump_json())
+        self._config = (time.monotonic(), config)
+        return config
+
+    async def paused(self, action: Action) -> float:
+        left = await self.redis.pttl(self._key("pause", action))
+        return left / 1000 if left > 0 else 0.0
+
+    async def acquire(self, action: Action) -> None:
+        config = await self.config()
+        background = BACKGROUND.get()
+        if action == Action.CREATE:
+            await self._create(config)
+            return
+        if action == Action.DOWNLOAD:
+            raise ValueError("downloads take a lease")
+        rate = config.per_minute(action)
+        if not rate:
+            await self._check_pause(action)
+            return
+        script = self.redis.register_script(ACQUIRE)
+        while True:
+            state, wait = await script(
+                keys=[
+                    self._key("next", action),
+                    self._key("next_bg", action),
+                    self._key("pause", action),
+                    self._key("slow", action),
+                    self._key("breaker"),
+                ],
+                args=[60000 / rate, int(background), config.background_slowdown],
+            )
+            if state == 0:
+                if wait > 0:
+                    await asyncio.sleep(wait / 1000)
+                    if await self.paused(action):
+                        continue
+                return
+            await self._blocked(action, state, wait / 1000)
+
+    async def _blocked(self, action: Action, state: int, seconds: float) -> None:
+        if state == 1:
+            if seconds > FLOOD_SLEEP_THRESHOLD:
+                raise TelegramFloodWaitError(int(-(-seconds // 1)))
+            await asyncio.sleep(seconds)
+        elif state == 2:
+            raise TelegramPausedError(
+                "background Telegram work is stopped by the circuit breaker",
+                retry_after=int(-(-seconds // 1)),
+                action=str(action),
+            )
+        else:
+            await asyncio.sleep(max(seconds, POLL))
+
+    async def _check_pause(self, action: Action) -> None:
+        while seconds := await self.paused(action):
+            await self._blocked(action, 1, seconds)
+
+    async def _create(self, config: GuardConfig) -> None:
+        await self._check_pause(Action.CREATE)
+        if BACKGROUND.get() and await self.redis.exists(self._key("breaker")):
+            raise TelegramPausedError(
+                "background Telegram work is stopped by the circuit breaker",
+                action=str(Action.CREATE),
+            )
+        count, retry_after = await RateLimitStore(self.redis).hit(
+            "tg_guard_create", config.create_per_day, DAY
+        )
+        if count > config.create_per_day:
+            raise TelegramDailyLimitError(
+                f"at most {config.create_per_day} channels a day can be created",
+                retry_after=max(retry_after, 1),
+                limit=config.create_per_day,
+            )
+
+    @asynccontextmanager
+    async def lease(self):
+        config = await self.config()
+        background = BACKGROUND.get()
+        ticket = token_hex(8)
+        key = self._key("downloads")
+        script = self.redis.register_script(LEASE)
+        deadline = time.monotonic() + DOWNLOAD_WAIT
+        while True:
+            state, wait = await script(
+                keys=[key, self._key("pause", Action.DOWNLOAD), self._key("breaker")],
+                args=[
+                    config.downloads,
+                    max(1, config.downloads // 2),
+                    ticket,
+                    DOWNLOAD_LEASE * 1000,
+                    int(background),
+                ],
+            )
+            if state == 0:
+                break
+            if state == 3 and time.monotonic() > deadline:
+                raise TelegramBusyError(
+                    "too many Telegram downloads at once, try again shortly",
+                    retry_after=5,
+                )
+            await self._blocked(Action.DOWNLOAD, state, wait / 1000)
+
+        async def renew() -> None:
+            await self.redis.zadd(
+                key, {ticket: time.time() * 1000 + DOWNLOAD_LEASE * 1000}, xx=True
+            )
+
+        try:
+            yield renew
+        finally:
+            try:
+                await self.redis.zrem(key, ticket)
+            except Exception as error:
+                logger.warning("Telegram download lease not released: {!r}", error)
+
+    async def flood(self, action: Action, seconds: int) -> None:
+        config = await self.config()
+        now = time.time()
+        targets = (
+            WRITES
+            if action in (Action.SEND, Action.DELETE)
+            and seconds >= config.account_wide_seconds
+            else (action,)
+        )
+        script = self.redis.register_script(PAUSE)
+        for target in targets:
+            await script(
+                keys=[self._key("pause", target), self._key("slow", target)],
+                args=[
+                    max(seconds, 1) * 1000,
+                    json.dumps({"action": str(action), "seconds": seconds}),
+                    config.cooldown_seconds * 1000,
+                ],
+            )
+        event = {
+            "at": now,
+            "seconds": seconds,
+            "action": str(action),
+            "background": BACKGROUND.get(),
+            "paused": [str(target) for target in targets],
+        }
+        floods = self._key("floods")
+        await self.redis.lpush(floods, json.dumps(event))
+        await self.redis.ltrim(floods, 0, FLOODS_KEPT - 1)
+        logger.warning(
+            "Telegram flood wait {} s on {}: paused {} for all processes",
+            seconds,
+            action,
+            ", ".join(event["paused"]),
+        )
+        since = max(now - HOUR, float(await self.redis.get(self._key("resumed")) or 0))
+        recent = [item for item in await self.recent_floods() if item["at"] > since]
+        if seconds > config.breaker_seconds:
+            reason = f"flood wait of {seconds} s on {action}"
+        elif len(recent) > config.breaker_floods:
+            reason = f"{len(recent)} flood waits within an hour"
+        else:
+            return
+        tripped = await self.redis.set(
+            self._key("breaker"),
+            json.dumps({"reason": reason, "since": now}),
+            ex=config.breaker_cooldown_seconds,
+            nx=True,
+        )
+        if tripped:
+            logger.error(
+                "Telegram circuit breaker open: {}; background work stops", reason
+            )
+
+    async def recent_floods(self) -> list[dict]:
+        return [
+            json.loads(item)
+            for item in await self.redis.lrange(self._key("floods"), 0, -1)
+        ]
+
+    async def resume(self) -> None:
+        await self.redis.delete(
+            self._key("breaker"), *(self._key("slow", action) for action in Action)
+        )
+        await self.redis.set(self._key("resumed"), time.time(), ex=HOUR)
+        logger.warning("Telegram guard resumed by root")
+
+    async def status(self) -> dict:
+        config = await self.config()
+        now = time.time()
+        redis = self.redis
+        breaker = await redis.get(self._key("breaker"))
+        breaker_ttl = await redis.ttl(self._key("breaker"))
+        tripped = bool(breaker)
+        actions = {}
+        for action in Action:
+            pause = await self.paused(action)
+            slow = await redis.pttl(self._key("slow", action))
+            item = {
+                "paused_until": now + pause if pause else None,
+                "slow_until": now + slow / 1000 if slow > 0 else None,
+            }
+            if action in PACED:
+                rate = config.per_minute(action)
+                item["limit"] = rate
+                item["window"] = 60
+                item["effective"] = rate / 2 if (slow > 0 or tripped) else rate
+            elif action == Action.CREATE:
+                count, _ = await RateLimitStore(redis).hit(
+                    "tg_guard_create", config.create_per_day, DAY, False
+                )
+                item.update(limit=config.create_per_day, window=DAY, used=count - 1)
+            else:
+                key = self._key("downloads")
+                await redis.zremrangebyscore(key, "-inf", now * 1000)
+                item.update(limit=config.downloads, active=await redis.zcard(key))
+            actions[str(action)] = item
+        return {
+            "actions": actions,
+            "breaker": {
+                "open": tripped,
+                **(json.loads(breaker) if breaker else {}),
+                "until": now + breaker_ttl if tripped and breaker_ttl > 0 else None,
+            },
+            "floods": await self.recent_floods(),
+            "config": config.model_dump(),
+        }
