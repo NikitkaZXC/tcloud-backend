@@ -4,7 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 import main
-from tests.api.conftest import listing, path, upload, wait_task
+from tests.api.conftest import invite, listing, path, upload, wait_task
 
 NAMES = ("docs/sub/deep/a.txt", "docs/b.txt", "docsx/c.txt", "top.txt", "flat/d.txt")
 
@@ -126,11 +126,14 @@ async def test_api_keys_get_no_more_than_their_user(site, client):
 
 
 async def grant(site, rest: str, **rights) -> None:
-    response = await site.owner.put(
-        f"/storages/{site.storage['id']}/grants",
-        json={"login": "stranger", "path": path(site.storage, rest), **rights},
+    await invite(
+        site.owner,
+        site.stranger,
+        site.storage["id"],
+        login="stranger",
+        path=path(site.storage, rest),
+        **rights,
     )
-    assert response.status_code == 200, response.text
 
 
 async def test_a_subfolder_grant_opens_exactly_that_subtree(site):

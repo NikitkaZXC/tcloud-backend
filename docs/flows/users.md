@@ -15,7 +15,7 @@ An admin cannot create, change or delete another admin and cannot touch root. Ro
 on every API start the root row in `users` is created or updated from `.env`. If `ROOT_PASSWORD`
 changed, the hash is updated and all root sessions are terminated. If `ROOT_LOGIN` is already taken by another user, the API does not
 start (`user_exists`): this also covers a self-registered user who took that login (any case) before
-`ROOT_LOGIN` was changed to it; rename or delete that user first. Registration itself refuses the configured `ROOT_LOGIN` (`409 login_taken`). One's own account (role, blocking, deletion) cannot be changed through `/api/users`, one's own
+`ROOT_LOGIN` was changed to it; rename or delete that user first. Registration never creates the configured `ROOT_LOGIN` (it answers the usual `202` and creates nothing). One's own account (role, blocking, deletion) cannot be changed through `/api/users`, one's own
 password is changed through `POST /api/auth/password`. Root's password is changed only in `.env`.
 
 ## Sign-in: JWT in HttpOnly cookies
@@ -177,9 +177,10 @@ and own storages give, flows/storages.md "Owners").
 3. `POST /api/auth/register` `{"login", "password", "challenge", "solution"}` (any other field → `422`) → `202 {"status": "pending"}`.
    Checks in this order: the proof-of-work (`400 pow_invalid` for a malformed, forged or too easy challenge or a wrong solution,
    `400 pow_expired`, `409 pow_reused`: each challenge is accepted once, Redis `SET NX` with the remaining lifetime as TTL), `REGISTER_IP`
-   (`429 rate_limited`), the taken-login pause (`429 registration_throttled`), the pending cap (`503 registration_closed`
-   when `APP_MAX_PENDING_USERS` (100) accounts already wait), argon2, then the insert (`409 login_taken` for a login taken in any case or the
-   configured `ROOT_LOGIN`; a concurrent insert of the same login hits the unique index and gets the same `409`).
+   (`429 rate_limited`), then the pending count, argon2 and the login lookup on every request. Only a free login under the
+   pending cap (`APP_MAX_PENDING_USERS`, 100) is inserted; a login taken in any case, the configured `ROOT_LOGIN`, a
+   concurrent insert of the same login (unique index) and a full pending queue all answer the same `202` and create or
+   change nothing (logged server-side), so registration does not reveal which logins exist (security.md "Access").
 4. An admin (or root) lists `GET /api/users?pending=true`, approves with `POST /api/users/{id}/approve` or rejects with `DELETE /api/users/{id}`.
 
 Difficulty: `APP_REGISTER_POW_BITS` (17), `APP_REGISTER_POW_TTL` (300 s). 2^17 ≈ 131 000 hashes on average; WebCrypto
@@ -204,10 +205,10 @@ sequenceDiagram
     A->>S: check_challenge: signature, expiry, bits, hash
     S->>R: SET NX rate_limit:pow:{nonce}
     A->>R: REGISTER_IP limit
-    S->>R: register_taken over the limit? → 429
-    S->>D: count pending < APP_MAX_PENDING_USERS? → else 503
+    S->>D: count pending users
     S->>S: argon2(password)
-    S->>D: INSERT user role=user pending=true (409 login_taken on clash)
+    S->>D: login taken?
+    S->>D: INSERT user role=user pending=true only if free and under APP_MAX_PENDING_USERS
     A-->>C: 202 {"status": "pending"}
     C->>A: POST /auth/signin
     A-->>C: 403 user_pending

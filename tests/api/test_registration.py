@@ -46,6 +46,11 @@ async def register(
     )
 
 
+async def user_id_or_none(client: AsyncClient, login: str) -> str | None:
+    users = (await client.get("/users")).json()
+    return next((user["id"] for user in users if user["login"] == login), None)
+
+
 async def user_id(client: AsyncClient, login: str) -> str:
     users = (await client.get("/users")).json()
     return next(user["id"] for user in users if user["login"] == login)
@@ -96,11 +101,26 @@ async def test_register_rejects_extra_fields_and_missing_pow(anonymous, client):
     assert (await client.get("/users", params={"pending": "true"})).json() == []
 
 
-async def test_logins_are_case_insensitive(anonymous, client):
-    assert (await register(anonymous, "Taken")).status_code == 202
-    for login in ("taken", "TAKEN", "Root", "root"):
-        response = await register(anonymous, login)
-        assert response.status_code == 409 and code(response) == "login_taken"
+async def test_taken_logins_look_like_new_ones(
+    anonymous, client, make_user, monkeypatch
+):
+    monkeypatch.setattr(settings.rate_limit.REGISTER_IP, "limit", 100)
+    first = await register(anonymous, "Taken")
+    assert first.status_code == 202
+    await make_user("active")
+    for login in ("taken", "TAKEN", "Root", "root", "active"):
+        response = await register(anonymous, login, "other-password-1")
+        assert response.status_code == 202 and response.json() == first.json()
+    pending = (await client.get("/users", params={"pending": "true"})).json()
+    assert [user["login"] for user in pending] == ["Taken"]
+    right = await anonymous.post(
+        "/auth/signin", json={"login": "taken", "password": "Taken-password"}
+    )
+    assert code(right) == "user_pending"
+    overwritten = await anonymous.post(
+        "/auth/signin", json={"login": "taken", "password": "other-password-1"}
+    )
+    assert overwritten.status_code == 401
     response = await client.post(
         "/users", json={"login": "tAKEN", "password": "x-password"}
     )
@@ -200,16 +220,21 @@ async def test_pow_without_redis_still_registers(anonymous, client, monkeypatch)
             "solution": solve(challenge),
         },
     )
-    assert response.status_code == 503 and code(response) == "registration_closed"
+    assert response.status_code == 202
+    pending = (await client.get("/users", params={"pending": "true"})).json()
+    assert sorted(user["login"] for user in pending) == ["offline1", "offline2"]
 
 
-async def test_pending_cap(anonymous, client, monkeypatch):
+async def test_pending_cap_answers_like_a_success(anonymous, client, monkeypatch):
     monkeypatch.setattr(settings.app, "MAX_PENDING_USERS", 1)
-    assert (await register(anonymous, "first")).status_code == 202
+    first = await register(anonymous, "first")
+    assert first.status_code == 202
     response = await register(anonymous, "second")
-    assert response.status_code == 503 and code(response) == "registration_closed"
+    assert response.status_code == 202 and response.json() == first.json()
+    assert await user_id_or_none(client, "second") is None
     await client.post(f"/users/{await user_id(client, 'first')}/approve")
     assert (await register(anonymous, "second")).status_code == 202
+    assert await user_id_or_none(client, "second") is not None
 
 
 async def test_register_is_rate_limited_by_ip(anonymous, client, monkeypatch):
@@ -230,31 +255,14 @@ async def test_register_is_rate_limited_by_ip(anonymous, client, monkeypatch):
     assert response.status_code == 429 and code(response) == "rate_limited"
 
 
-async def test_taken_answers_are_capped_system_wide(anonymous, client, monkeypatch):
-    monkeypatch.setattr(settings.rate_limit.REGISTER_TAKEN, "limit", 2)
-    for _ in range(2):
-        response = await register(anonymous, "root")
-        assert response.status_code == 409 and code(response) == "login_taken"
-    for login in ("root", "fresh-login"):
-        response = await register(anonymous, login)
-        assert (
-            response.status_code == 429 and code(response) == "registration_throttled"
-        )
-        assert 0 < int(response.headers["retry-after"]) <= 3600
-    assert (await client.get("/users", params={"pending": "true"})).json() == []
-
-
 async def test_concurrent_registrations_of_one_login(anonymous, client, monkeypatch):
     monkeypatch.setattr(settings.rate_limit.REGISTER_IP, "limit", 100)
     responses = await asyncio.gather(
         *(register(anonymous, login) for login in ("Racer", "racer", "RACER", "rAcEr"))
     )
-    assert sorted(response.status_code for response in responses) == [
-        202,
-        409,
-        409,
-        409,
-    ]
+    assert [response.status_code for response in responses] == [202] * 4
+    pending = (await client.get("/users", params={"pending": "true"})).json()
+    assert len([user for user in pending if user["login"].lower() == "racer"]) == 1
 
 
 async def test_pending_flag_blocks_tokens_and_keys(
@@ -306,3 +314,20 @@ async def test_lockout_does_not_reveal_logins(anonymous, make_user, monkeypatch,
     )
     assert len(checks) == settings.jwt.MAX_FAILED_LOGINS + 1
     assert response.json()["error"]["retry_after"] > 0
+
+
+async def test_wrong_passwords_answer_alike_for_any_account_state(
+    anonymous, client, make_user
+):
+    blocked = await make_user("blocked")
+    await client.patch(f"/users/{blocked.user_id}", json={"blocked": True})
+    assert (await register(anonymous, "waiting")).status_code == 202
+    answers = [
+        await anonymous.post(
+            "/auth/signin", json={"login": login, "password": "wrong-password-1"}
+        )
+        for login in ("nobody-here", "blocked", "waiting")
+    ]
+    assert {(response.status_code, code(response)) for response in answers} == {
+        (401, "invalid_credentials")
+    }

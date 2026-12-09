@@ -21,7 +21,6 @@ class RateLimitSettings(BaseSettings):
     SIGNIN_LOGIN: RateLimitRule = RateLimitRule(limit=10, window=900)
     REGISTER_IP: RateLimitRule = RateLimitRule(limit=5, window=3600)
     REGISTER_CHALLENGE_IP: RateLimitRule = RateLimitRule(limit=30, window=60)
-    REGISTER_TAKEN: RateLimitRule = RateLimitRule(limit=30, window=3600)
     REFRESH_IP: RateLimitRule = RateLimitRule(limit=60, window=60)
     HEALTH_IP: RateLimitRule = RateLimitRule(limit=120, window=60)
     TELEGRAM_LOGIN_USER: RateLimitRule = RateLimitRule(limit=10, window=600)
