@@ -70,7 +70,7 @@ flowchart LR
 
 | Key | Type | What | Who writes / reads | TTL |
 |---|---|---|---|---|
-| `tcloud:task:{id}` | hash | a task: every field is JSON, written separately (`HSET` per field), progress never overwrites the status | `TaskStore.create/update/get/get_many`; API and workers | `UPLOAD_TASK_TTL` (7 days), extended on every `update` |
+| `tcloud:task:{id}` | hash | a task: every field is JSON, written separately (`HSET` per field), progress never overwrites the status; archives built through a public link carry `share_id` (flows/shares.md "Archives") | `TaskStore.create/update/get/get_many`; API and workers | `UPLOAD_TASK_TTL` (7 days), extended on every `update` |
 | `tcloud:batch:{id}` | list | ids of a batch's tasks in order (`GET /api/tasks?batch_id=`) | `TaskStore.create`, `batch` | `UPLOAD_TASK_TTL` |
 | `tcloud:user_tasks:{user_id}` | zset | a user's task ids, score is the creation time; `GET /api/tasks/counts` drops ones older than the TTL and missing ones | `TaskStore.create`, `statuses`, `FolderService._archive_running` (whether the user already has an archive running), `user_disk` (which `disk:reserved` entries belong to the user: a URL without `size` while downloading) | `UPLOAD_TASK_TTL` from the last task |
 | `tcloud:path:{path}` | string | path lock, the value is the task id; `SET NX`, only the owner releases it (Lua `UNLOCK`); `SCAN path:tcloud/{storage}/*` means "uploads are running in the storage" (`409 storage_busy`) | `lock_path`, `unlock_path`, `path_locked`, `storage_busy`, `renew` (heartbeat and `TaskSweeper` extend it, Lua `RENEW_TASK`) | `UPLOAD_LOCK_TTL` (24 h, safety net) |

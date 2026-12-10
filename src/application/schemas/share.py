@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from src.application.schemas.task import TaskArchiveServiceRead, TaskServiceRead
 from src.infrastructure.database.models import FileDB, ShareLinkDB
 from src.utilities.parsers import join_path
 
@@ -202,3 +203,19 @@ class PublicShareServiceRead(BaseModel):
 class ShareUploadServiceRead(BaseModel):
     status: Literal["accepted"] = "accepted"
     size: int
+
+
+class PublicArchiveServiceRead(BaseModel):
+    id: UUID
+    status: str
+    stage: str
+    progress: float | None
+    queue_position: int | None
+    error: dict | None
+    archive: TaskArchiveServiceRead | None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_task(cls, task: TaskServiceRead) -> "PublicArchiveServiceRead":
+        return cls(**task.model_dump(include=set(cls.model_fields)))

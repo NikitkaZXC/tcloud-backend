@@ -38,6 +38,7 @@ class RateLimitSettings(BaseSettings):
     API_USER: RateLimitRule = RateLimitRule(limit=1200, window=60)
     SHARE_IP: RateLimitRule = RateLimitRule(limit=600, window=60)
     SHARE_UPLOAD_IP: RateLimitRule = RateLimitRule(limit=60, window=60)
+    SHARE_ARCHIVE_IP: RateLimitRule = RateLimitRule(limit=10, window=3600)
     SHARE_UNLOCK_IP: RateLimitRule = RateLimitRule(limit=10, window=60)
     SHARE_UNLOCK_FREE: int = 5
     SHARE_UNLOCK_LINK_MAX_DELAY: int = 60

@@ -120,6 +120,12 @@ The archive is built by a background task, then downloaded as a ready file:
    Only the task author can download it (others get `404`). Before it is ready, `409 archive_not_ready`, after deletion,
    `410 archive_expired`.
 
+Grantees archive like owners: a recursive grant on a folder gives the folder with all subfolders, a non-recursive grant only
+the files directly in it, an archive of a parent (the storage root) takes only what the grants open, and an upload-only
+grant cannot archive (`403`, selected files `404 file_not_found`); the worker re-checks read rights per file
+(tests/api/test_grant_archives.py). Visitors of a public view link build archives through `/api/public/shares/{token}/archives`
+(flows/shares.md "Archives"): the task belongs to the link creator and carries `share_id`.
+
 ### Archive of selected files and folders
 
 `POST /api/folders/archive/selection` (JSON) → `202` with a task of the same shape as a folder archive; then steps 2–3 above
@@ -163,7 +169,7 @@ same `FolderService` and the same task, only the file list differs.
 | `422` | `empty_selection` | `files` and `folders` are empty |
 | `422` | `too_many_items` | `len(files) + len(folders)` > `UPLOAD_ARCHIVE_MAX_ITEMS` (1000) or files in the archive after expanding folders > `UPLOAD_ARCHIVE_MAX_FILES` (10000), the response has `limit` |
 | `413` | `too_large` | the total file size of the archive > `UPLOAD_ARCHIVE_MAX_SIZE_MB` (10240 MiB), the response has `limit` in bytes |
-| `409` | `archive_in_progress` | the user already has an unfinished archive task |
+| `409` | `archive_in_progress` | the user already has an unfinished archive task (link archives: the link has one) |
 | `422` | `storage_mismatch` | files and folders from different storages |
 | `422` | `invalid_path` / `validation_error` | a bad folder path / a bad UUID, `format`, `name`, `priority` |
 | `403` | `forbidden` | no read access to a selected file or folder |

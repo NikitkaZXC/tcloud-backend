@@ -45,6 +45,7 @@ VIEW_FIELDS = (
     "warnings",
     "file_id",
     "archive",
+    "share_id",
     "created_at",
     "updated_at",
 )
@@ -151,16 +152,24 @@ class TaskService:
             actor is None or actor.is_admin or task.get("user_id") == str(actor.user_id)
         )
 
+    @staticmethod
+    def linked(task: dict | None, share_id: UUID | None) -> bool:
+        return bool(task) and (
+            share_id is None or task.get("share_id") == str(share_id)
+        )
+
     async def get_raw(self, task_id: UUID, actor: Actor | None) -> dict:
         task = await self._store.get(task_id)
         if not task or not self.visible(task, actor):
             raise TaskNotFoundError("task not found")
         return task
 
-    async def open_archive(self, task_id: UUID, actor: Actor) -> dict:
+    async def open_archive(
+        self, task_id: UUID, actor: Actor, share_id: UUID | None = None
+    ) -> dict:
         task = await self._store.get(task_id)
         if (
-            not task
+            not self.linked(task, share_id)
             or not task.get("archive")
             or task.get("user_id") != str(actor.user_id)
         ):
@@ -177,9 +186,11 @@ class TaskService:
             )
         return archive
 
-    async def get(self, task_id: UUID, actor: Actor | None) -> TaskServiceRead:
+    async def get(
+        self, task_id: UUID, actor: Actor | None, share_id: UUID | None = None
+    ) -> TaskServiceRead:
         task = await self._store.get(task_id, VIEW_FIELDS)
-        if not task or not self.visible(task, actor):
+        if not self.linked(task, share_id) or not self.visible(task, actor):
             raise TaskNotFoundError("task not found")
         return (await self.render_many([task], actor))[0]
 

@@ -153,3 +153,32 @@ async def cancel_user_tasks(
     if cancelled:
         logger.info("{} tasks of user {} cancelled", cancelled, user_id)
     return cancelled
+
+
+async def drop_link_archives(
+    store: TaskStore,
+    links: list[tuple[UUID, UUID]],
+    spawn: Callable[[Coroutine], object],
+) -> int:
+    dropped = 0
+    for creator in {creator for _, creator in links}:
+        ids = {str(link) for link, owner in links if owner == creator}
+        tasks = await store.get_many(
+            await store.user_task_ids(creator), ("status", "share_id", "archive")
+        )
+        for task in tasks:
+            if task.get("share_id") not in ids:
+                continue
+            try:
+                if task["status"] not in TaskStatus.finished():
+                    await cancel_task(store, task["id"], spawn)
+                elif (task.get("archive") or {}).get("path"):
+                    Path(task["archive"]["path"]).unlink(missing_ok=True)
+                    await store.forget_archive(task["archive"]["path"])
+                    await store.deactivate(f"archive:{task['id']}")
+                dropped += 1
+            except Exception:
+                logger.exception(
+                    "Archive task {} of a share link not dropped", task["id"]
+                )
+    return dropped

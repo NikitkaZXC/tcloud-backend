@@ -28,6 +28,7 @@ from src.infrastructure.database.models import FileDB, FilePartDB
 from src.infrastructure.database.repositories import (
     FileRepository,
     FolderRepository,
+    ShareRepository,
     StorageRepository,
 )
 from src.infrastructure.enums import (
@@ -65,6 +66,7 @@ CANCEL_POLL = 1.0
 BROKER_WAIT = 600.0
 BROKER_RETRY = 5.0
 PROGRESS_FIELDS = ("cancel", "params")
+LINK_CHECK = 5.0
 USAGE_INTERVAL = 1.0
 PREVIEW_KINDS = {MediaKind.PHOTO, MediaKind.ANIMATION, MediaKind.VIDEO}
 
@@ -790,8 +792,24 @@ class UploadPipeline:
         if ids:
             await telegram.delete((recorded or sending)["chat_id"], ids)
 
+    async def _link_alive(self, share_id: str) -> None:
+        async with self._runtime.session_factory() as session:
+            if not await ShareRepository(session).is_valid(UUID(share_id)):
+                raise TaskCancelledError("the share link was revoked or expired")
+
     async def _archive(self, task: dict) -> None:
         params = task["params"]
+        share_id = params.get("share_id")
+        next_check = 0.0
+
+        async def checkpoint() -> None:
+            nonlocal next_check
+            await self._checkpoint(task)
+            if share_id and time.monotonic() >= next_check:
+                next_check = time.monotonic() + LINK_CHECK
+                await self._link_alive(share_id)
+
+        await checkpoint()
         await self.stage(
             task, TaskStage.ARCHIVING, task["bytes_total"], step=TaskStep.ARCHIVING
         )
@@ -837,7 +855,7 @@ class UploadPipeline:
                 params["format"],
                 Path(params["file"]),
                 progress,
-                lambda: self._checkpoint(task),
+                checkpoint,
             )
         finally:
             await reservation.release()
@@ -849,7 +867,8 @@ class UploadPipeline:
                     count=missing,
                 )
             )
-        await self._checkpoint(task)
+        next_check = 0.0
+        await checkpoint()
         archive = Path(params["file"])
         until = time.time() + settings.upload.ARCHIVE_TTL
         await self._store.keep_archive(str(archive), until)

@@ -32,6 +32,24 @@ def active() -> ColumnElement[bool]:
     return or_(ShareLinkDB.expires_at.is_(None), ShareLinkDB.expires_at > func.now())
 
 
+def valid() -> Select:
+    return (
+        select(ShareLinkDB, FolderDB.path)
+        .join(UserDB, UserDB.id == ShareLinkDB.created_by)
+        .join(StorageDB, StorageDB.id == ShareLinkDB.storage_id)
+        .outerjoin(FolderDB, FolderDB.id == ShareLinkDB.folder_id)
+        .where(
+            active(),
+            UserDB.blocked.is_(False),
+            UserDB.pending.is_(False),
+            or_(
+                UserDB.role.in_([UserRole.ROOT, UserRole.ADMIN]),
+                StorageDB.owner_id == UserDB.id,
+            ),
+        )
+    )
+
+
 class ShareRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -54,24 +72,19 @@ class ShareRepository:
     async def get_valid(self, token_hash: str) -> tuple[ShareLinkDB, str | None] | None:
         row = (
             await self._session.execute(
-                select(ShareLinkDB, FolderDB.path)
-                .join(UserDB, UserDB.id == ShareLinkDB.created_by)
-                .join(StorageDB, StorageDB.id == ShareLinkDB.storage_id)
-                .outerjoin(FolderDB, FolderDB.id == ShareLinkDB.folder_id)
-                .where(
-                    ShareLinkDB.token_hash == token_hash,
-                    active(),
-                    UserDB.blocked.is_(False),
-                    UserDB.pending.is_(False),
-                    or_(
-                        UserDB.role.in_([UserRole.ROOT, UserRole.ADMIN]),
-                        StorageDB.owner_id == UserDB.id,
-                    ),
-                )
+                valid()
+                .where(ShareLinkDB.token_hash == token_hash)
                 .execution_options(populate_existing=True)
             )
         ).first()
         return (row[0], row[1]) if row else None
+
+    async def is_valid(self, link_id: UUID) -> bool:
+        return bool(
+            (
+                await self._session.execute(valid().where(ShareLinkDB.id == link_id))
+            ).first()
+        )
 
     async def get_by_storage(
         self, storage_id: UUID, only_active: bool = False
@@ -129,7 +142,9 @@ class ShareRepository:
         await self._session.delete(link)
         await self._session.flush()
 
-    async def delete_below(self, storage_id: UUID, folder: str) -> int:
+    async def delete_below(
+        self, storage_id: UUID, folder: str
+    ) -> list[tuple[UUID, UUID]]:
         statement = delete(ShareLinkDB).where(ShareLinkDB.storage_id == storage_id)
         if folder:
             statement = statement.where(
@@ -148,7 +163,8 @@ class ShareRepository:
                     ),
                 )
             )
-        return (await self._session.execute(statement)).rowcount
+        statement = statement.returning(ShareLinkDB.id, ShareLinkDB.created_by)
+        return [tuple(row) for row in (await self._session.execute(statement)).all()]
 
     async def delete_for_file(self, file_id: UUID) -> int:
         statement = delete(ShareLinkDB).where(ShareLinkDB.file_id == file_id)

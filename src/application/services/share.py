@@ -24,6 +24,7 @@ from src.application.exception import (
     ShareQuotaError,
     StorageMismatchError,
     StoredFileNotFoundError,
+    TooManyItemsError,
     UploadInProgressError,
 )
 from src.application.schemas import (
@@ -33,6 +34,7 @@ from src.application.schemas import (
     Actor,
     FolderEntryServiceRead,
     FolderListingServiceCreate,
+    PublicArchiveServiceRead,
     PublicFileServiceRead,
     PublicFolderServiceRead,
     PublicListingServiceRead,
@@ -50,9 +52,12 @@ from src.application.services.exposure import relation
 from src.application.services.file import FileService, Piece
 from src.application.services.folder import FolderService
 from src.application.services.storage import StorageService, root_settings
+from src.application.services.task import TaskService
+from src.application.services.temp import drop_link_archives
 from src.application.services.upload import UploadService
 from src.application.services.user_auth import UserAuthService
 from src.config import settings
+from src.infrastructure.background import AppRuntime
 from src.infrastructure.database.models import FileDB, ShareLinkDB
 from src.infrastructure.database.repositories import (
     FileRepository,
@@ -62,6 +67,7 @@ from src.infrastructure.database.repositories import (
     ShareRepository,
     UserRepository,
 )
+from src.infrastructure.enums import ArchiveFormat
 from src.infrastructure.security import hash_password, hash_secret, verify_password
 from src.utilities.parsers import (
     InvalidPathError,
@@ -132,6 +138,8 @@ class ShareService:
         folder_service: FolderService,
         upload_service: UploadService,
         auth_service: UserAuthService,
+        task_service: TaskService,
+        runtime: AppRuntime,
     ) -> None:
         self._session = session
         self._storages = storage_service
@@ -139,6 +147,8 @@ class ShareService:
         self._folder_service = folder_service
         self._uploads = upload_service
         self._auth = auth_service
+        self._tasks = task_service
+        self._runtime = runtime
         self._repo = ShareRepository(session)
         self._files = FileRepository(session)
         self._folders = FolderRepository(session)
@@ -360,20 +370,28 @@ class ShareService:
 
     async def delete(self, actor: Actor, link_id: UUID) -> None:
         link = await self._managed(actor, link_id)
+        creator = link.created_by
         await self._repo.delete(link)
         await self._session.commit()
         logger.info("Share link {} deleted by {}", link_id, actor.user_id)
+        await self._drop_archives([(link_id, creator)])
+
+    async def _drop_archives(self, links: list[tuple[UUID, UUID]]) -> None:
+        await drop_link_archives(self._runtime.store, links, self._runtime.spawn)
 
     async def close(
         self, actor: Actor, path: str | None, file_id: UUID | None
     ) -> ShareCloseServiceRead:
         storage_id, folder, _, file = await self._target(actor, path, file_id)
+        deleted: list[tuple[UUID, UUID]] = []
         if file:
             links, grants = await self._repo.delete_for_file(file), 0
         else:
-            links = await self._repo.delete_below(storage_id, folder)
+            deleted = await self._repo.delete_below(storage_id, folder)
+            links = len(deleted)
             grants = await self._grants.delete_below(storage_id, folder)
         await self._session.commit()
+        await self._drop_archives(deleted)
         logger.info(
             "Closed {} by {}: {} share links and {} grants deleted",
             join_path(storage_id, folder) if not file else file,
@@ -585,3 +603,57 @@ class ShareService:
             raise
         logger.info("Share link {} accepted an upload of {} bytes", link_id, size)
         return ShareUploadServiceRead(size=size)
+
+    async def archive(
+        self,
+        share: Share,
+        file_ids: list[UUID],
+        raw_folders: list[str],
+        archive_format: ArchiveFormat | None,
+    ) -> PublicArchiveServiceRead:
+        self._require_read(share)
+        link = share.link
+        if link.file_id:
+            raise ShareForbiddenError("this link shares a single file")
+        limit = settings.upload.ARCHIVE_MAX_ITEMS
+        if len(file_ids) + len(raw_folders) > limit:
+            raise TooManyItemsError(
+                f"an archive takes at most {limit} files and folders", limit=limit
+            )
+        rests = [relative(raw) for raw in raw_folders] or ([] if file_ids else [""])
+        storage_id = link.storage_id
+        found = await self._files.get_many_with_chat(list(set(file_ids)))
+        if len(found) < len(set(file_ids)) or not all(
+            share.holds(file) for file, _ in found.values()
+        ):
+            raise StoredFileNotFoundError("file not found")
+        folders = [below(share.folder, rest) for rest in rests]
+        for folder in folders:
+            if not await self._folders.exists(storage_id, folder):
+                raise FolderNotFoundError("folder not found")
+        title = share.folder.rpartition("/")[2] or "shared"
+        if len(folders) == 1 and not file_ids:
+            title = folders[0].rpartition("/")[2] or title
+        task = await self._folder_service.create_selection_archive(
+            share.actor,
+            list(set(file_ids)),
+            [join_path(storage_id, folder) for folder in folders],
+            archive_format,
+            None,
+            title,
+            link.id,
+        )
+        logger.info("Share link {} queued archive {}", link.id, task.id)
+        return PublicArchiveServiceRead.from_task(task)
+
+    async def archive_status(
+        self, share: Share, task_id: UUID
+    ) -> PublicArchiveServiceRead:
+        self._require_read(share)
+        return PublicArchiveServiceRead.from_task(
+            await self._tasks.get(task_id, share.actor, share.link.id)
+        )
+
+    async def open_archive(self, share: Share, task_id: UUID) -> dict:
+        self._require_read(share)
+        return await self._tasks.open_archive(task_id, share.actor, share.link.id)
