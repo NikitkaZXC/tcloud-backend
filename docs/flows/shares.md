@@ -129,7 +129,7 @@ and **`force_scan=true`**: the pipeline scans even when root switched `uploads.a
 Files above the antivirus limit are refused before the body (`max_file_size` includes it). Before the body is read, the
 size is reserved atomically: `UPDATE ... SET uploaded_bytes = uploaded_bytes + size WHERE uploaded_bytes + size <=
 max_upload_bytes`; a failed request gives it back. Bytes accepted and later rejected by the pipeline (virus, unscannable)
-stay counted. The task belongs to the creator: it shows in their tasks and counts towards their temp quota and Telegram send quota (also for a root creator, who is otherwise exempt). Downloads and thumbnails of one link run at most `RATE_LIMIT_SHARE_LINK_STREAMS` (4) at once; more answer `429 rate_limited` with `retry_after`.
+stay counted. The task belongs to the creator: it shows in their tasks and counts towards their temp quota and Telegram send quota (also for a root creator, who is otherwise exempt). Downloads of one link run at most `RATE_LIMIT_SHARE_LINK_STREAMS` (4) at once; more answer `429 rate_limited` with `retry_after`. Thumbnails take no slot (like in the app): a file without a preview answers `404 thumbnail_not_found`, which the page shows as the kind icon.
 Single POST only, no upload sessions, so one file is limited by the effective `max_file_size` and the request body time.
 
 ### Archives
