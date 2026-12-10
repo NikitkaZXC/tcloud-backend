@@ -27,7 +27,11 @@ from src.infrastructure.integrations.telegram.exception import (
     TelegramUnauthorizedError,
     TelegramUnavailableError,
 )
-from src.infrastructure.integrations.telegram.guard import Action, TelegramGuard
+from src.infrastructure.integrations.telegram.guard import (
+    ORIGIN,
+    Action,
+    TelegramGuard,
+)
 from src.infrastructure.integrations.telegram.schemas import (
     Authorization,
     ChannelInfo,
@@ -220,6 +224,7 @@ class TelegramClient:
     async def _paced(self, action: Action, call: Callable[[], Awaitable]):
         while True:
             await self.guard.acquire(action)
+            await self.guard.count(f"{ORIGIN.get()}:{action}")
             try:
                 return await call()
             except FLOODS as error:
@@ -230,6 +235,7 @@ class TelegramClient:
     @asynccontextmanager
     async def _downloading(self):
         async with self.guard.lease() as renew:
+            await self.guard.count(f"{ORIGIN.get()}:{Action.DOWNLOAD}")
             try:
                 yield renew
             except FLOODS as error:

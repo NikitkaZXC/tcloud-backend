@@ -13,6 +13,7 @@ from src.api.middleware import (
     BodyLimitMiddleware,
     OriginCheckMiddleware,
     SecurityHeadersMiddleware,
+    TelegramOriginMiddleware,
 )
 from src.api.routes import dav_router
 from src.application.bootstrap.startup import prepare
@@ -82,6 +83,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(**settings.app.set_app_attributes, lifespan=lifespan)
+app.add_middleware(TelegramOriginMiddleware)
 app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(OriginCheckMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)

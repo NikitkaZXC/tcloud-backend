@@ -41,6 +41,9 @@ class OpenGuard:
     async def flood(self, action, seconds: int) -> None:
         self.floods.append((str(action), seconds))
 
+    async def count(self, field: str) -> None:
+        pass
+
     @asynccontextmanager
     async def lease(self):
         self.acquired.append("download")

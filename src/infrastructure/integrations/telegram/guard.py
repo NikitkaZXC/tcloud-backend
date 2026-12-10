@@ -22,6 +22,18 @@ from src.infrastructure.integrations.telegram.exception import (
 from src.infrastructure.limits import FLOOD_SLEEP_THRESHOLD
 
 
+class Origin(StrEnum):
+    API = "api"
+    SHARE = "share"
+    WEBDAV = "webdav"
+    TORRENT = "torrent"
+    UPLOAD = "upload"
+    ARCHIVE = "archive"
+    PREVIEWS = "previews"
+    TRASH = "trash"
+    OTHER = "other"
+
+
 class Action(StrEnum):
     SEND = "send"
     DELETE = "delete"
@@ -41,8 +53,21 @@ DOWNLOAD_LEASE = 60
 DOWNLOAD_WAIT = 60.0
 POLL = 0.25
 GiB = 1024**3
+STATS_TTL = 3900
+STATS_MINUTES = 60
+WINDOWS = (1, 30, 60)
 
 BACKGROUND: ContextVar[bool] = ContextVar("telegram_background", default=False)
+ORIGIN: ContextVar[Origin] = ContextVar("telegram_origin", default=Origin.OTHER)
+
+
+@contextmanager
+def origin(value: Origin):
+    token = ORIGIN.set(value)
+    try:
+        yield
+    finally:
+        ORIGIN.reset(token)
 
 
 @contextmanager
@@ -144,6 +169,72 @@ class TelegramGuard:
 
     def _key(self, *parts: str) -> str:
         return ":".join((self._prefix, *parts))
+
+    def _stats_key(self, minute: int) -> str:
+        return f"{settings.redis.PREFIX}:tg_stats:{minute}"
+
+    async def count(self, field: str) -> None:
+        key = self._stats_key(int(time.time() // 60))
+        try:
+            async with self.redis.pipeline(transaction=False) as pipe:
+                pipe.hincrby(key, field, 1)
+                pipe.expire(key, STATS_TTL)
+                await pipe.execute()
+        except Exception as error:
+            logger.warning("Telegram stats not counted: {!r}", error)
+
+    async def stats(self, effective: dict[str, float]) -> dict:
+        minute = int(time.time() // 60)
+        async with self.redis.pipeline(transaction=False) as pipe:
+            for back in range(STATS_MINUTES - 1, -1, -1):
+                pipe.hgetall(self._stats_key(minute - back))
+            buckets = await pipe.execute()
+        series = {str(action): [0] * STATS_MINUTES for action in Action}
+        origins = [dict() for _ in buckets]
+        floods = [dict() for _ in buckets]
+        for index, bucket in enumerate(buckets):
+            for field, value in bucket.items():
+                source, _, action = field.partition(":")
+                if action not in series:
+                    continue
+                if source == "flood":
+                    floods[index][action] = int(value)
+                elif source in Origin:
+                    series[action][index] += int(value)
+                    origins[index][field] = int(value)
+        windows = {}
+        for minutes in WINDOWS:
+            start = STATS_MINUTES - minutes
+            actions = {}
+            for action, counts in series.items():
+                used = sum(counts[start:])
+                rate = effective.get(action)
+                limit = int(rate * minutes) if rate else None
+                actions[action] = {
+                    "used": used,
+                    "limit": limit,
+                    "remaining": max(limit - used, 0) if limit is not None else None,
+                }
+            by_origin = {str(item): {"total": 0, "actions": {}} for item in Origin}
+            for bucket in origins[start:]:
+                for field, value in bucket.items():
+                    source, _, action = field.partition(":")
+                    entry = by_origin[source]
+                    entry["total"] += value
+                    entry["actions"][action] = entry["actions"].get(action, 0) + value
+            flood_actions: dict[str, int] = {}
+            for bucket in floods[start:]:
+                for action, value in bucket.items():
+                    flood_actions[action] = flood_actions.get(action, 0) + value
+            windows[str(minutes)] = {
+                "actions": actions,
+                "origins": by_origin,
+                "flood_waits": {
+                    "total": sum(flood_actions.values()),
+                    "actions": flood_actions,
+                },
+            }
+        return {"windows": windows, "series": series}
 
     async def config(self) -> GuardConfig:
         if self._config and time.monotonic() - self._config[0] < CONFIG_TTL:
@@ -277,6 +368,7 @@ class TelegramGuard:
                 logger.warning("Telegram download lease not released: {!r}", error)
 
     async def flood(self, action: Action, seconds: int) -> None:
+        await self.count(f"flood:{action}")
         config = await self.config()
         now = time.time()
         targets = (
@@ -373,7 +465,13 @@ class TelegramGuard:
                 await redis.zremrangebyscore(key, "-inf", now * 1000)
                 item.update(limit=config.downloads, active=await redis.zcard(key))
             actions[str(action)] = item
+        effective = {
+            name: item["effective"]
+            for name, item in actions.items()
+            if "effective" in item
+        }
         return {
+            "stats": await self.stats(effective),
             "actions": actions,
             "breaker": {
                 "open": tripped,
