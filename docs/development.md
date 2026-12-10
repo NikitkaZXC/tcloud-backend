@@ -109,6 +109,7 @@ The template is `.env.example`, `make env` fills in the secrets. Validation erro
 | `APP_ALLOWED_ORIGINS` | `[]` | CORS and the `Origin` check for a frontend on another origin |
 | `ROOT_LOGIN`, `ROOT_PASSWORD` | none | root, synced on every API start; `ROOT_LOGIN` 1–64 characters (like the sign-in `login` field), `ROOT_PASSWORD` ≥ 12 characters, otherwise settings do not load |
 | `JWT_SECURE` | `true` | cookies over HTTPS only; `false` for http without TLS |
+| `APP_WEBDAV_REQUIRE_HTTPS` | `true` | WebDAV drives answer `403` over plain http while `JWT_SECURE=true`; `docker-compose.dev.yml` sets `false` (localhost http), never on a server (docs/flows/webdav.md) |
 | `JWT_PRIVATE_KEY_PATH`, `JWT_PUBLIC_KEY_PATH` | `certs/jwt-*.pem` | RS256 keys |
 | `JWT_ACCESS_TOKEN_EXPIRATION_MINUTES` / `JWT_REFRESH_TOKEN_EXPIRATION_DAYS` | `15` / `30` | token lifetimes |
 | `JWT_MAX_FAILED_LOGINS`, `JWT_LOCK_MINUTES` | `5`, `15` | account lockout after wrong passwords |

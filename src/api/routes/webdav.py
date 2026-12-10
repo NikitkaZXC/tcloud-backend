@@ -584,7 +584,11 @@ async def dav(
 ) -> Response:
     if request.method == "OPTIONS":
         return options()
-    if settings.jwt.SECURE and request.url.scheme != "https":
+    if (
+        settings.jwt.SECURE
+        and settings.app.WEBDAV_REQUIRE_HTTPS
+        and request.url.scheme != "https"
+    ):
         raise ForbiddenError("WebDAV drives work only over HTTPS")
     drive = await authorize(request, name, service, limiter)
     if isinstance(drive, Response):

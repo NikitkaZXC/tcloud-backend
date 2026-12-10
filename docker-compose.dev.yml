@@ -102,6 +102,7 @@ services:
       TORRENT_RPC_URL: http://torrent:6800/jsonrpc
       TORRENT_RPC_SECRET: ${TORRENT_RPC_SECRET:-tcloud}
       REDIS_PASSWORD: ""
+      APP_WEBDAV_REQUIRE_HTTPS: "false"
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

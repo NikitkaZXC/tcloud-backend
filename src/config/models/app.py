@@ -25,6 +25,7 @@ class AppSettings(BaseSettings):
     INVITATION_DAYS: int = 30
     USER_MAX_STORAGES: int = 3
     USERS_MAX_STORAGES: int = 300
+    WEBDAV_REQUIRE_HTTPS: bool = True
     REGISTER_POW_BITS: int = Field(default=17, ge=0, le=32)
     REGISTER_POW_TTL: int = 300
     DOCS_URL: str = "/docs"

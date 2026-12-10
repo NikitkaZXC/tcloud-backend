@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 import main
 from src.application.services.drive import slug
 from src.application.services.webdav import junk
+from src.config import settings
 from tests.api.conftest import settle
 
 D = "{DAV:}"
@@ -83,6 +84,27 @@ async def test_options_need_no_auth_and_everything_else_does(dav, root_drive):
     assert "collection" in [
         child.tag.removeprefix(D) for child in root[url]["resourcetype"]
     ]
+
+
+async def test_plain_http_is_refused_unless_https_is_not_required(
+    monkeypatch, dav, root_drive
+):
+    url, auth = root_drive
+    monkeypatch.setattr(settings.jwt, "SECURE", True)
+    refused = await dav.request("PROPFIND", url, auth=auth, headers={"Depth": "0"})
+    assert refused.status_code == 403
+    assert (await dav.options(url)).status_code == 200
+    secure = await dav.request(
+        "PROPFIND", f"https://test{url}", auth=auth, headers={"Depth": "0"}
+    )
+    assert secure.status_code == 207
+    monkeypatch.setattr(settings.app, "WEBDAV_REQUIRE_HTTPS", False)
+    allowed = await dav.request("PROPFIND", url, auth=auth, headers={"Depth": "0"})
+    assert allowed.status_code == 207
+    bare = await dav.request(
+        "PROPFIND", url.rstrip("/"), auth=auth, headers={"Depth": "0"}
+    )
+    assert bare.status_code == 207
 
 
 async def test_drive_names_are_stable_slugs_and_passwords_regenerate(
