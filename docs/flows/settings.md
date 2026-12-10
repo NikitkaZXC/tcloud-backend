@@ -122,6 +122,16 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
     "file_columns": {}
   },
   "telegram": {"chat_folder": true},
+  "torrents": {
+    "max_size_mb": 0,
+    "max_files": 1000,
+    "max_per_user": 2,
+    "max_active": 3,
+    "stall_minutes": 30,
+    "metadata_minutes": 10,
+    "choose_minutes": 60,
+    "file_max_kb": 8192
+  },
   "trash": {"enabled": true, "retention_days": 30},
   "webdav": {"max_uploads": 4}
 }
