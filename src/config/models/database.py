@@ -12,6 +12,8 @@ class DatabaseSettings(BaseSettings):
     PORT: int = 5432
     USER: SecretStr
     PASSWORD: SecretStr
+    APP_USER: str = ""
+    APP_PASSWORD: SecretStr = SecretStr("")
     IS_DB_ECHO_LOG: bool = False
     POOL_SIZE: int = 10
     POOL_OVERFLOW: int = 10

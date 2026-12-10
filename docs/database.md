@@ -1,6 +1,12 @@
 # Database
 
-PostgreSQL 18, SQLAlchemy 2 async (asyncpg), Alembic migrations in `src/infrastructure/database/migrations/`.
+PostgreSQL 19 in prod (18 in the tests), SQLAlchemy 2 async (asyncpg), Alembic migrations in `src/infrastructure/database/migrations/`.
+
+Two roles in prod (deployment.md, "Least privilege and container hardening"): the owner `POSTGRES_USER` (the image
+superuser, owns every table, runs Alembic in the one-shot `migrate` service) and the app role `POSTGRES_APP_USER`
+(`tcloud_app`: `SELECT/INSERT/UPDATE/DELETE` on all tables of `public`, `USAGE/SELECT` on sequences, nothing else), used by
+the API and the workers. `migrate` re-applies the grants after every upgrade (`database/roles.py`), so a new migration
+never has to grant anything. The app never runs DDL; a new feature that needs it belongs in a migration.
 All primary keys are UUIDs (v7, generated in Python).
 
 Models are in `src/infrastructure/database/models/` (class `*DB`), the `id`/`created_at`/`updated_at` mixins in `mixins/`.

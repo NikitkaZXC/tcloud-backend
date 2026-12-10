@@ -4,6 +4,9 @@ Redis holds everything fast and temporary: upload and archive tasks (there is no
 queue indexes, worker heartbeats, storage activity markers, revoked access tokens and the sign-in counter, plus
 short-lived (`REDIS_CACHE_TTL`, 180 s) caches of Telegram data: channels, the account, channel avatars and previews of plaintext
 files (previews share the cap `REDIS_THUMB_CACHE_MB`). Files themselves never go into Redis. All keys start with `REDIS_PREFIX` (`tcloud`), task field values are JSON.
+In prod the app connects as the ACL user `REDIS_APP_USER` (`REDIS_USER` in the app settings) allowed only keys `tcloud:*`
+and no `@dangerous` commands (deployment.md): a new key must keep the prefix, and new code must not need `KEYS`, `INFO`,
+`FLUSH*`, `CONFIG` or Pub/Sub. The API tests run under the same ACL.
 
 Code: `src/infrastructure/cache/tasks.py` (`TaskStore`, Lua `CLAIM`/`REQUEUE`/`CANCEL`/`DISK_SLOT`/`UNLOCK`/`RENEW`),
 `cache/tokens.py` (`TokenBlacklist`), `cache/limits.py` (`RateLimitStore`), `background/heartbeat.py` (`Heartbeat`).

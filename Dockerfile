@@ -1,9 +1,9 @@
-FROM python:3.14-slim
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 
 LABEL org.opencontainers.image.source="https://github.com/NikitkaZXC/tcloud-backend" \
       org.opencontainers.image.licenses="MIT"
 
-COPY --from=ghcr.io/astral-sh/uv:0.13.2 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.2@sha256:b9fddcde095a7aeafd499024adb8927df6619c7c5672f5ff7126474715f62ba4 /uv /usr/local/bin/uv
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

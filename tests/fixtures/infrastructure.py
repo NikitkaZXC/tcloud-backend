@@ -9,13 +9,14 @@ import asyncpg
 import pytest
 from alembic import command
 from alembic.config import Config
+from pydantic import SecretStr
+from redis import Redis as SyncRedis
 from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from src.config import settings
-from src.infrastructure.cache import create_redis
 from src.infrastructure.database.base import Base
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +24,8 @@ POSTGRES_IMAGE = "postgres:18"
 REDIS_IMAGE = "redis:8"
 RABBITMQ_IMAGE = "rabbitmq:4-alpine"
 MAINTENANCE_DB = "postgres"
+REDIS_APP_USER = "tcloud_app"
+REDIS_APP_ACL = "resetkeys ~tcloud:* resetchannels -@all +@all -@dangerous"
 
 
 def _docker_available() -> bool:
@@ -119,7 +122,7 @@ def redis_server() -> Iterator[None]:
     if os.environ.get("TEST_REDIS_HOST"):
         settings.redis.HOST = os.environ["TEST_REDIS_HOST"]
         settings.redis.PORT = int(os.environ.get("TEST_REDIS_PORT", "6379"))
-        yield
+        yield from _as_app_user()
         return
 
     if not _docker_available():
@@ -130,12 +133,30 @@ def redis_server() -> Iterator[None]:
     with RedisContainer(REDIS_IMAGE) as redis:
         settings.redis.HOST = redis.get_container_host_ip()
         settings.redis.PORT = int(redis.get_exposed_port(6379))
-        yield
+        yield from _as_app_user()
+
+
+def _as_app_user() -> Iterator[None]:
+    with SyncRedis(host=settings.redis.HOST, port=settings.redis.PORT) as admin:
+        admin.execute_command(
+            "ACL",
+            "SETUSER",
+            REDIS_APP_USER,
+            "reset",
+            "on",
+            ">app",
+            *REDIS_APP_ACL.split(),
+        )
+    settings.redis.USER, settings.redis.PASSWORD = REDIS_APP_USER, SecretStr("app")
+    yield
+    settings.redis.USER, settings.redis.PASSWORD = "", SecretStr("")
 
 
 @pytest.fixture
 async def redis(redis_server: None) -> AsyncIterator[Redis]:
-    client = create_redis()
+    client = Redis(
+        host=settings.redis.HOST, port=settings.redis.PORT, decode_responses=True
+    )
     await client.flushdb()
     yield client
     await client.aclose()

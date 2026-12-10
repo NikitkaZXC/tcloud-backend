@@ -88,8 +88,10 @@ Sign in as root (`ROOT_LOGIN` / `ROOT_PASSWORD` from `.env`), then sign in to Te
 ([docs/development.md](docs/development.md)).
 
 On a server nothing is built: `make up` pulls `ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}`. Swagger is
-disabled there; Telegram sign-in happens on the frontend `/telegram` page ([docs/deployment.md](docs/deployment.md)).
-Start in this order:
+disabled there and port 8000 is not published; Telegram sign-in happens on the frontend `/telegram` page. The prod
+compose is hardened: migrations run in a one-shot `migrate` service as the DB owner, the API and workers use a DML-only
+Postgres role and a restricted Redis ACL user, every container drops all capabilities and images are pinned by digest
+([docs/deployment.md](docs/deployment.md), including the upgrade guide for an existing server). Start in this order:
 
 ```bash
 cd tcloud-backend && make env && make up   # 1. API as `app` on tcloud_default

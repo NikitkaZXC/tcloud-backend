@@ -9,6 +9,7 @@ class RedisSettings(BaseSettings):
 
     HOST: str = "redis"
     PORT: int = 6379
+    USER: str = ""
     PASSWORD: SecretStr = SecretStr("")
     DB: int = 0
     PREFIX: str = "tcloud"
