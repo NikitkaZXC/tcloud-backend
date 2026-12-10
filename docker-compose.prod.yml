@@ -219,7 +219,7 @@ services:
 
   clamav:
     <<: *hardening
-    image: clamav/clamav:1.5.4-debian@sha256:6982509b9e1415bf23cb49d0c55872fdd57fd2b92be33fa26d487da42d322076
+    image: clamav/clamav:1.5.5-debian@sha256:486d0e5f2f54efe773304043ea26b74b1e4d64d7d22c54b32e596ad3634c58fd
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
     read_only: true
     tmpfs: [/tmp, /run, /var/log/clamav]
