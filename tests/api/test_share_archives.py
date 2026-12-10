@@ -307,3 +307,16 @@ async def test_an_expiring_link_stops_its_archive(world, telegram, engine, monke
         public(link["token"], f"/archives/{running.json()['id']}")
     )
     assert response.status_code == 404 and code(response) == "share_not_found"
+
+
+async def test_link_archives_skip_trashed_files_and_die_with_a_trashed_folder(world):
+    token = (await share(world.owner, path=path(world.storage, "docs")))["token"]
+    gone = await world.owner.delete(f"/files/{world.files['docs/a.txt']}")
+    assert gone.status_code == 200 and gone.json()["trash_id"]
+    _, response = await built(world.anonymous, token)
+    assert names(response) == ["docs/sub/b.txt"]
+    response = await world.owner.delete(
+        "/folders", params={"path": path(world.storage, "docs")}
+    )
+    assert response.status_code == 200, response.text
+    assert (await start(world.anonymous, token)).status_code == 404
