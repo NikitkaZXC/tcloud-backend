@@ -140,6 +140,16 @@ Defaults are in code (`GuardConfig`); root changes them at runtime for all proce
 
 ```json
 {
+  "stats": {
+    "windows": {
+      "1":  {"actions": {"send": {"used": 3, "limit": 10, "remaining": 7}, "create": {"used": 0, "limit": null, "remaining": null}, "…": "…"},
+             "origins": {"api": {"total": 5, "actions": {"read": 2, "send": 3}}, "webdav": {"total": 0, "actions": {}}, "…": "…"},
+             "flood_waits": {"total": 0, "actions": {}}},
+      "30": {"…": "…"},
+      "60": {"…": "…"}
+    },
+    "series": {"send": [0, 0, 4, "… 60 numbers, oldest minute first, the last is the current minute"], "…": "…"}
+  },
   "actions": {
     "send":     {"limit": 20, "window": 60, "effective": 10.0, "paused_until": "2026-12-09T12:00:00Z", "slow_until": "…"},
     "delete":   {"limit": 30, "window": 60, "effective": 30.0, "paused_until": null, "slow_until": null},
@@ -155,8 +165,35 @@ Defaults are in code (`GuardConfig`); root changes them at runtime for all proce
 ```
 
 `effective` is the current per-minute rate (half during a cool-down or an open breaker); `floods` is newest first, at most 50.
+
+### Load statistics
+
+`stats` shows how many Telegram calls were made, of which class and from where. Every call that passes the wrapper
+(`_paced` after `acquire`, `_downloading` after the lease) does `HINCRBY tcloud:tg_stats:{unix minute} {origin}:{class} 1`
+(`TelegramGuard.count`, one pipelined round trip, TTL 65 min); `guard.flood` adds `flood:{class}`. All processes share the
+buckets; a Redis error while counting is only logged and never fails the call. Retries after a short FloodWait count again
+(they are real requests). A download counts once per opened stream, not per chunk.
+
+- `windows` — `1`, `30`, `60`: the current minute plus the previous N − 1 buckets (so the 1-minute window restarts at every
+  minute boundary). Per class `used`; for paced classes `limit = int(effective × minutes)` and `remaining = max(limit − used, 0)`;
+  `create` and `download` have `null` limits here (their budgets are `actions.create.used/limit` per 24 h and
+  `actions.download.active/limit`). `origins` lists every origin (zeros included) with `total` and per-class counts;
+  `flood_waits` counts FloodWaits by class.
+- `series` — per class 60 per-minute counts, oldest first, for sparklines.
+
+Origins come from the context variable `ORIGIN` (`guard.origin(Origin.X)`, default `other`):
+
+| Origin | Set by |
+|---|---|
+| `api` | `TelegramOriginMiddleware` for `/api/…` |
+| `share` | the middleware for public links `/api/public/…` |
+| `webdav` | the middleware for `/dav/…` |
+| `upload`, `torrent`, `archive` | `UploadPipeline.run` by `params.source` (`task_origin`): torrent, archive, everything else = upload (WebDAV and share `PUT`s are sent by the worker as `upload`) |
+| `previews` | `PreviewBackfill.run` |
+| `trash` | `TrashPurger.purge` |
+| `other` | everything else: Telegram events, keepalive, startup |
 Alerts are only on this dashboard (and `WARNING`/`ERROR` lines in the logs).
 
 ## Redis keys
 
-All under `tcloud:tg_guard:` — see [redis.md](redis.md).
+All under `tcloud:tg_guard:` plus the stats buckets `tcloud:tg_stats:{minute}` — see [redis.md](redis.md).

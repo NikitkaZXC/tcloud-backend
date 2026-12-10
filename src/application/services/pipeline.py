@@ -43,6 +43,7 @@ from src.infrastructure.enums import (
 )
 from src.infrastructure.integrations import (
     Action,
+    Origin,
     ScannerUnavailableError,
     SentFile,
     TelegramFloodWaitError,
@@ -50,6 +51,7 @@ from src.infrastructure.integrations import (
     TelegramUnavailableError,
     UnscannableFileError,
     background,
+    origin,
 )
 from src.infrastructure.integrations.web import download
 from src.infrastructure.limits import file_limit
@@ -101,6 +103,12 @@ def sha256_of(path: Path, progress: Callable[[int], None]) -> str:
     return digest.hexdigest()
 
 
+def task_origin(task: dict) -> Origin:
+    return {TaskSource.ARCHIVE: Origin.ARCHIVE, TaskSource.TORRENT: Origin.TORRENT}.get(
+        task["params"].get("source"), Origin.UPLOAD
+    )
+
+
 class UploadPipeline:
     def __init__(self, runtime: WorkerRuntime) -> None:
         self._runtime = runtime
@@ -149,7 +157,7 @@ class UploadPipeline:
             else nullcontext()
         )
         try:
-            with driven:
+            with driven, origin(task_origin(task)):
                 async with activity:
                     await step(task)
         except BaseException as error:

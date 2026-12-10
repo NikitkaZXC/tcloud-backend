@@ -30,7 +30,30 @@ class GuardFloodServiceRead(BaseModel):
     paused: list[str]
 
 
+class GuardUsageServiceRead(BaseModel):
+    used: int
+    limit: int | None
+    remaining: int | None
+
+
+class GuardCountsServiceRead(BaseModel):
+    total: int
+    actions: dict[str, int]
+
+
+class GuardWindowServiceRead(BaseModel):
+    actions: dict[str, GuardUsageServiceRead]
+    origins: dict[str, GuardCountsServiceRead]
+    flood_waits: GuardCountsServiceRead
+
+
+class GuardStatsServiceRead(BaseModel):
+    windows: dict[str, GuardWindowServiceRead]
+    series: dict[str, list[int]]
+
+
 class GuardServiceRead(BaseModel):
+    stats: GuardStatsServiceRead
     actions: dict[str, GuardActionServiceRead]
     breaker: GuardBreakerServiceRead
     floods: list[GuardFloodServiceRead]

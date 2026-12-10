@@ -43,11 +43,13 @@ from src.infrastructure.database.repositories.trash import visible
 from src.infrastructure.database.session import session_factory
 from src.infrastructure.enums import Permission
 from src.infrastructure.integrations import (
+    Origin,
     TelegramFloodWaitError,
     TelegramPausedError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
     background,
+    origin,
 )
 from src.utilities.errors import TCloudError
 from src.utilities.parsers import check_segment, join_path
@@ -350,7 +352,7 @@ class TrashPurger:
                 return
 
     async def purge(self) -> int:
-        with background():
+        with background(), origin(Origin.TRASH):
             return await self._purge()
 
     async def _purge(self) -> int:

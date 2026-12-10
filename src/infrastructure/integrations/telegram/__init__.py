@@ -19,7 +19,7 @@ from .exception import (
     TelegramUnavailableError,
 )
 from .factory import create_login, create_telegram, session_exists
-from .guard import Action, GuardConfig, TelegramGuard, background
+from .guard import Action, GuardConfig, Origin, TelegramGuard, background, origin
 from .login import TelegramLogin
 from .schemas import Authorization, ChannelInfo, SentFile
 
@@ -31,6 +31,8 @@ __all__ = [
     "TelegramDailyLimitError",
     "TelegramPausedError",
     "background",
+    "origin",
+    "Origin",
     "TRANSIENT",
     "Authorization",
     "ChannelCheckError",

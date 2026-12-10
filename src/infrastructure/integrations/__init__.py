@@ -12,6 +12,7 @@ from .telegram import (
     ChannelCheckError,
     ChannelInfo,
     GuardConfig,
+    Origin,
     SentFile,
     TelegramBusyError,
     TelegramChannelsLimitError,
@@ -35,6 +36,7 @@ from .telegram import (
     background,
     create_login,
     create_telegram,
+    origin,
     session_exists,
 )
 from .web import DownloadFailedError, DownloadTooLargeError, UnsafeUrlError
@@ -47,6 +49,8 @@ __all__ = [
     "TelegramDailyLimitError",
     "TelegramPausedError",
     "background",
+    "origin",
+    "Origin",
     "TRANSIENT",
     "Authorization",
     "ChannelCheckError",

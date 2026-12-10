@@ -20,12 +20,17 @@ async def test_dashboard_for_admins_controls_for_root(client, make_user):
     admin = await make_user("boss", "admin")
     user = await make_user("plain")
     status = (await admin.get("/telegram/guard")).json()
-    assert set(status) == {"actions", "breaker", "floods", "config"}
+    assert set(status) == {"stats", "actions", "breaker", "floods", "config"}
+    assert set(status["stats"]["windows"]) == {"1", "30", "60"}
+    assert status["stats"]["windows"]["60"]["actions"]["send"]["limit"] == 1200
+    assert set(status["stats"]["windows"]["1"]["origins"]) >= {"api", "webdav"}
+    assert len(status["stats"]["series"]["read"]) == 60
     assert status["actions"]["send"]["limit"] == 20
     assert status["actions"]["create"]["limit"] == 10
     assert status["actions"]["download"]["active"] == 0
     assert status["breaker"]["open"] is False and status["floods"] == []
     assert code(await user.get("/telegram/guard")) == "forbidden"
+    assert (await user.get("/telegram/guard")).status_code == 403
     assert code(await admin.post("/telegram/guard/resume")) == "forbidden"
     assert (await admin.patch("/telegram/guard/config", json={})).status_code == 403
     await main.app.state.runtime.guard.flood("read", 400)

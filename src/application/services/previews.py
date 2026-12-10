@@ -18,10 +18,12 @@ from src.infrastructure.database.repositories import FileRepository
 from src.infrastructure.enums import MediaKind
 from src.infrastructure.integrations import (
     Action,
+    Origin,
     TelegramFloodWaitError,
     TelegramPausedError,
     TelegramUnauthorizedError,
     background,
+    origin,
 )
 from src.infrastructure.media import preview, thumbnail
 from src.infrastructure.security import seal
@@ -37,7 +39,7 @@ class PreviewBackfill:
         self._store = runtime.store
 
     async def run(self, owner: str) -> None:
-        with background():
+        with background(), origin(Origin.PREVIEWS):
             try:
                 await self._run(owner)
             except TelegramPausedError as error:
