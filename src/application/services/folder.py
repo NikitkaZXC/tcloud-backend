@@ -43,6 +43,7 @@ from src.application.services.exposure import exposure, file_mark, folder_mark
 from src.application.services.storage import StorageService
 from src.application.services.task import TaskService
 from src.application.services.temp import temp_path
+from src.application.services.trash import move_folder
 from src.application.services.upload import check_quota, start_task, task_priority
 from src.config import settings
 from src.infrastructure.background import AppRuntime
@@ -455,6 +456,13 @@ class FolderService:
         storage = await self._storage_service.get_db(storage_id)
         if not await self._repo.exists(storage_id, path):
             raise FolderNotFoundError("folder not found")
+        moved = await move_folder(self._session, actor, storage_id, path)
+        if moved:
+            return FolderDeleteServiceRead(
+                path=join_path(storage_id, path),
+                deleted_files=moved[1],
+                trash_id=moved[0],
+            )
         files = await self._files.get_messages_below(storage_id, path)
         async with self._runtime.store.active(storage_id, "write"):
             messages = [message_id for _, message_id in files]

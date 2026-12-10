@@ -45,7 +45,9 @@ def visible(
 
 
 def read_scopes(
-    actor: Actor, storage_id: UUID | None = None
+    actor: Actor,
+    storage_id: UUID | None = None,
+    permission: Permission = Permission.READ,
 ) -> list[tuple[UUID, str, bool]] | None:
     if actor.is_admin:
         return None
@@ -54,7 +56,8 @@ def read_scopes(
     ] + [
         (grant.storage_id, grant.folder, grant.recursive)
         for grant in actor.grants
-        if grant.can_read and storage_id in (None, grant.storage_id)
+        if getattr(grant, f"can_{permission}")
+        and storage_id in (None, grant.storage_id)
     ]
 
 

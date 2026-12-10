@@ -69,3 +69,4 @@ class FolderListingServiceRead(BaseModel):
 class FolderDeleteServiceRead(BaseModel):
     path: str
     deleted_files: int
+    trash_id: UUID | None = None

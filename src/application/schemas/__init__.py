@@ -8,6 +8,7 @@ from .auth import (
 from .file import (
     ActivityDayServiceRead,
     ActivityServiceRead,
+    FileDeleteServiceRead,
     FileSearchServiceCreate,
     FileSearchServiceRead,
     FileServiceRead,
@@ -41,6 +42,7 @@ from .settings import (
     SettingsServiceRead,
     TelegramSettingsServiceRead,
     TorrentSettingsServiceRead,
+    TrashSettingsServiceRead,
     UploadSettingsServiceRead,
 )
 from .share import (
@@ -92,6 +94,12 @@ from .torrent import (
     TorrentStartServiceCreate,
     TorrentStartServiceRead,
 )
+from .trash import (
+    TrashEntryServiceRead,
+    TrashListServiceRead,
+    TrashPurgeServiceRead,
+    TrashRestoreServiceRead,
+)
 from .user import (
     Actor,
     ApiKeyServiceRead,
@@ -126,6 +134,7 @@ __all__ = [
     "FoundFolderServiceRead",
     "MimeCountServiceRead",
     "PreviewsClearServiceRead",
+    "FileDeleteServiceRead",
     "AuthServiceRead",
     "AuthorizationServiceRead",
     "LoginServiceRead",
@@ -138,6 +147,11 @@ __all__ = [
     "SettingsServiceRead",
     "TelegramSettingsServiceRead",
     "TorrentSettingsServiceRead",
+    "TrashSettingsServiceRead",
+    "TrashEntryServiceRead",
+    "TrashListServiceRead",
+    "TrashPurgeServiceRead",
+    "TrashRestoreServiceRead",
     "UploadSettingsServiceRead",
     "BatchItemServiceRead",
     "BatchServiceRead",

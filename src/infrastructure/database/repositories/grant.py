@@ -1,10 +1,22 @@
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, delete, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.infrastructure.database.models import FolderGrantDB, UserDB
+from src.infrastructure.database.models import FolderDB, FolderGrantDB, UserDB
 from src.infrastructure.database.repositories.like import folder_and_below
+
+
+def folder_rows(live: bool):
+    return exists().where(
+        FolderDB.storage_id == FolderGrantDB.storage_id,
+        FolderDB.path == FolderGrantDB.path,
+        FolderDB.trash_id.is_(None) if live else FolderDB.trash_id.is_not(None),
+    )
+
+
+def untrashed() -> ColumnElement[bool]:
+    return or_(~folder_rows(False), folder_rows(True))
 
 
 class GrantRepository:
@@ -19,13 +31,18 @@ class GrantRepository:
         )
         return list(result.all())
 
-    async def get_by_storage(self, storage_id: UUID) -> list[tuple[FolderGrantDB, str]]:
-        result = await self._session.execute(
+    async def get_by_storage(
+        self, storage_id: UUID, live: bool = False
+    ) -> list[tuple[FolderGrantDB, str]]:
+        statement = (
             select(FolderGrantDB, UserDB.login)
             .join(UserDB, UserDB.id == FolderGrantDB.user_id)
             .where(FolderGrantDB.storage_id == storage_id)
             .order_by(FolderGrantDB.path, UserDB.login)
         )
+        if live:
+            statement = statement.where(untrashed())
+        result = await self._session.execute(statement)
         return [(grant, login) for grant, login in result.all()]
 
     async def get_targets(
@@ -34,7 +51,7 @@ class GrantRepository:
         result = await self._session.execute(
             select(
                 FolderGrantDB.storage_id, FolderGrantDB.path, FolderGrantDB.recursive
-            ).where(FolderGrantDB.storage_id.in_(storage_ids))
+            ).where(FolderGrantDB.storage_id.in_(storage_ids), untrashed())
         )
         return [tuple(row) for row in result.all()]
 

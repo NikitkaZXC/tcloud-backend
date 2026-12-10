@@ -21,6 +21,7 @@ from src.application.schemas import (
     ActivityDayServiceRead,
     ActivityServiceRead,
     Actor,
+    FileDeleteServiceRead,
     FileSearchServiceCreate,
     FileSearchServiceRead,
     FileServiceRead,
@@ -38,6 +39,7 @@ from src.application.services.access import (
     visible,
 )
 from src.application.services.storage import StorageService
+from src.application.services.trash import move_file
 from src.infrastructure.background import AppRuntime, enqueue
 from src.infrastructure.cache import TaskStore
 from src.infrastructure.database.models import FileDB, FilePartDB
@@ -316,8 +318,11 @@ class FileService:
             )
         ]
 
-    async def delete(self, actor: Actor, file_id: UUID) -> None:
+    async def delete(self, actor: Actor, file_id: UUID) -> FileDeleteServiceRead:
         file, chat_id = await self.get_db(actor, file_id, Permission.DELETE)
+        trash_id = await move_file(self._session, actor, file)
+        if trash_id:
+            return FileDeleteServiceRead(trash_id=trash_id)
         parts = (await self._repo.get_parts([file.id])).get(file.id, [])
         messages = [message_id for message_id, _, _ in layout(file, parts)]
         async with self._runtime.store.active(file.storage_id, "write"):
@@ -326,6 +331,7 @@ class FileService:
         await self._repo.delete_by_ids([file_id])
         await self._session.commit()
         logger.info("File {} deleted", file_id)
+        return FileDeleteServiceRead(trash_id=None)
 
     async def open_download(
         self, actor: Actor, file_id: UUID, if_none_match: str | None = None

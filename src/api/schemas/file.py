@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.application.schemas import (
     ActivityServiceRead,
+    FileDeleteServiceRead,
     FileSearchServiceRead,
     FileServiceRead,
     MimeCountServiceRead,
@@ -75,6 +76,10 @@ class MimeCountResponse(MimeCountServiceRead):
 
 class PreviewsBackfillResponse(BaseModel):
     status: Literal["queued"]
+
+
+class FileDeleteResponse(FileDeleteServiceRead):
+    pass
 
 
 class PreviewsClearResponse(PreviewsClearServiceRead):

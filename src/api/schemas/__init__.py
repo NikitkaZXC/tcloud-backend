@@ -9,6 +9,7 @@ from .auth import (
 )
 from .file import (
     ActivityResponse,
+    FileDeleteResponse,
     FileResponse,
     FileSearchParams,
     FileSearchResponse,
@@ -52,6 +53,12 @@ from .system import (
     HealthResponse,
     PublicHealthResponse,
     WebhookSecretResponse,
+)
+from .trash import (
+    TrashListParams,
+    TrashListResponse,
+    TrashPurgeResponse,
+    TrashRestoreResponse,
 )
 from .upload import (
     BATCH_MAX,
@@ -116,6 +123,7 @@ __all__ = [
     "BatchResponse",
     "CodeSignIn",
     "CodeStart",
+    "FileDeleteResponse",
     "FileResponse",
     "FolderCreate",
     "FolderDeleteResponse",
@@ -125,6 +133,10 @@ __all__ = [
     "SelectionArchiveCreate",
     "SettingsResponse",
     "SettingsUpdate",
+    "TrashListParams",
+    "TrashListResponse",
+    "TrashPurgeResponse",
+    "TrashRestoreResponse",
     "HealthResponse",
     "PublicHealthResponse",
     "PasswordSignIn",

@@ -611,7 +611,7 @@ async def test_chat_folder_survives_stale_root_settings(client, telegram, engine
 
 
 async def test_activity_shows_reads_and_writes(
-    client, storage, make_user, redis, monkeypatch
+    client, storage, make_user, redis, monkeypatch, no_trash
 ):
     monkeypatch.setattr("src.infrastructure.cache.tasks.ACTIVITY_TAIL", 30)
     other = (await client.post("/storages", json={"name": "b"})).json()
@@ -639,7 +639,7 @@ async def test_activity_shows_reads_and_writes(
     assert (await client.get(f"/files/{file['uuid']}/download")).status_code == 200
     assert (await flags())[storage["id"]] == (True, False)
     await calm()
-    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 204
+    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 200
     assert (await flags())[storage["id"]] == (False, True)
     stranger = await make_user("stranger")
     assert (await stranger.get("/storages/activity")).json() == []

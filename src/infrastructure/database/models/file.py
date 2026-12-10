@@ -26,8 +26,18 @@ from src.infrastructure.database.mixins import (
 class FileDB(PrimaryKeyMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     __tablename__ = "files"
     __table_args__ = (
-        UniqueConstraint("storage_id", "folder_path", "name"),
+        Index(
+            "ux_files_path",
+            "storage_id",
+            "folder_path",
+            "name",
+            unique=True,
+            postgresql_where=text("trash_id IS NULL"),
+        ),
         UniqueConstraint("storage_id", "tg_message_id"),
+        Index(
+            "ix_files_trash", "trash_id", postgresql_where=text("trash_id IS NOT NULL")
+        ),
         Index(
             "ix_files_folder",
             "storage_id",
@@ -112,3 +122,6 @@ class FileDB(PrimaryKeyMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     tg_message_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     encryption_header: Mapped[bytes | None] = mapped_column(LargeBinary)
     thumbnail: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    trash_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("trash_entries.id", ondelete="CASCADE")
+    )

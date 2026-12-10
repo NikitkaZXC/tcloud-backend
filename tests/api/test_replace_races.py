@@ -38,7 +38,7 @@ async def test_replace_after_target_deleted_keeps_new_file(client, storage, tele
         client, target, data, encrypt="false", on_conflict="replace"
     )
     assert await asyncio.to_thread(sent.wait, 10)
-    assert (await client.delete(f"/files/{file_id}")).status_code == 204
+    assert (await client.delete(f"/files/{file_id}")).status_code == 200
     go.set()
     task = await wait_task(client, task_id)
     assert task["status"] == "done"

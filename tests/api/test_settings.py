@@ -52,6 +52,7 @@ DEFAULTS = {
         "choose_minutes": 60,
         "file_max_kb": 8192,
     },
+    "trash": {"enabled": True, "retention_days": 30},
 }
 
 

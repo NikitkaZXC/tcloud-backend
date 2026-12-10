@@ -88,6 +88,7 @@ class StorageRepository:
             )
             .where(
                 FileDB.storage_id.in_(storage_ids),
+                FileDB.trash_id.is_(None),
                 readable(FileDB.storage_id, FileDB.folder_path, scopes),
             )
             .group_by(FileDB.storage_id)

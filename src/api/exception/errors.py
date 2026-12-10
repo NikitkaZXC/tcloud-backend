@@ -52,6 +52,8 @@ STATUS_BY_CODE = {
     "archive_not_ready": status.HTTP_409_CONFLICT,
     "archive_in_progress": status.HTTP_409_CONFLICT,
     "archive_expired": status.HTTP_410_GONE,
+    "trash_entry_not_found": status.HTTP_404_NOT_FOUND,
+    "trash_item_lost": status.HTTP_410_GONE,
     "too_many_tasks": status.HTTP_429_TOO_MANY_REQUESTS,
     "send_quota_exceeded": status.HTTP_429_TOO_MANY_REQUESTS,
     "daily_upload_limit": status.HTTP_429_TOO_MANY_REQUESTS,

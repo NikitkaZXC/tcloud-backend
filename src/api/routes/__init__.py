@@ -10,6 +10,7 @@ from .share import router as share_router
 from .storage import router as storage_router
 from .system import router as system_router
 from .telegram import router as telegram_router
+from .trash import router as trash_router
 from .upload import router as upload_router
 from .upload import stream_router as upload_stream_router
 from .user import router as user_router
@@ -27,6 +28,7 @@ __all__ = [
     "storage_router",
     "system_router",
     "telegram_router",
+    "trash_router",
     "upload_router",
     "upload_stream_router",
     "user_router",

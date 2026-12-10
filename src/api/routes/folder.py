@@ -99,7 +99,7 @@ async def create_selection_archive(
     dependencies=[Depends(rate_limit_telegram_write)],
     path="",
     name="folders:delete",
-    summary="Delete a folder with everything inside from Telegram and the database",
+    summary="Delete a folder with everything inside (to the trash when it is on)",
     status_code=status.HTTP_200_OK,
 )
 async def delete_folder(

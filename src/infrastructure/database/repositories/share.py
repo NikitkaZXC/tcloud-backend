@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, Select, delete, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infrastructure.database.models import (
@@ -32,6 +32,13 @@ def active() -> ColumnElement[bool]:
     return or_(ShareLinkDB.expires_at.is_(None), ShareLinkDB.expires_at > func.now())
 
 
+def untrashed() -> ColumnElement[bool]:
+    return and_(
+        or_(ShareLinkDB.folder_id.is_(None), FolderDB.trash_id.is_(None)),
+        or_(ShareLinkDB.file_id.is_(None), FileDB.trash_id.is_(None)),
+    )
+
+
 class ShareRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -58,9 +65,11 @@ class ShareRepository:
                 .join(UserDB, UserDB.id == ShareLinkDB.created_by)
                 .join(StorageDB, StorageDB.id == ShareLinkDB.storage_id)
                 .outerjoin(FolderDB, FolderDB.id == ShareLinkDB.folder_id)
+                .outerjoin(FileDB, FileDB.id == ShareLinkDB.file_id)
                 .where(
                     ShareLinkDB.token_hash == token_hash,
                     active(),
+                    untrashed(),
                     UserDB.blocked.is_(False),
                     UserDB.pending.is_(False),
                     or_(
@@ -76,7 +85,7 @@ class ShareRepository:
     async def get_by_storage(
         self, storage_id: UUID, only_active: bool = False
     ) -> list[ShareRow]:
-        statement = listed().where(ShareLinkDB.storage_id == storage_id)
+        statement = listed().where(ShareLinkDB.storage_id == storage_id, untrashed())
         if only_active:
             statement = statement.where(active())
         return [tuple(row) for row in (await self._session.execute(statement)).all()]
@@ -93,12 +102,12 @@ class ShareRepository:
             )
             .outerjoin(FolderDB, FolderDB.id == ShareLinkDB.folder_id)
             .outerjoin(FileDB, FileDB.id == ShareLinkDB.file_id)
-            .where(ShareLinkDB.storage_id.in_(storage_ids), active())
+            .where(ShareLinkDB.storage_id.in_(storage_ids), active(), untrashed())
         )
         return [tuple(row) for row in result.all()]
 
     async def get_by_creator(self, user_id: UUID) -> list[ShareRow]:
-        statement = listed().where(ShareLinkDB.created_by == user_id)
+        statement = listed().where(ShareLinkDB.created_by == user_id, untrashed())
         return [tuple(row) for row in (await self._session.execute(statement)).all()]
 
     async def reserve_upload(self, link_id: UUID, size: int) -> bool:

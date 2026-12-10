@@ -22,6 +22,8 @@ from .folder import (
     StorageMismatchError,
     StorageRootError,
     TooManyItemsError,
+    TrashEntryNotFoundError,
+    TrashItemLostError,
 )
 from .share import (
     ShareForbiddenError,
@@ -111,6 +113,8 @@ __all__ = [
     "InvalidCursorError",
     "StorageMismatchError",
     "TooManyItemsError",
+    "TrashEntryNotFoundError",
+    "TrashItemLostError",
     "PathConflictError",
     "PreviewsDisabledError",
     "SizeMismatchError",

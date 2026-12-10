@@ -7,6 +7,7 @@ from .invitation import GrantInvitationDB
 from .refresh_token import RefreshTokenDB
 from .share import ShareLinkDB
 from .storage import StorageDB
+from .trash import TrashEntryDB
 from .user import UserDB
 
 __all__ = [
@@ -19,5 +20,6 @@ __all__ = [
     "RefreshTokenDB",
     "ShareLinkDB",
     "StorageDB",
+    "TrashEntryDB",
     "UserDB",
 ]

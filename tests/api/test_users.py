@@ -373,7 +373,7 @@ async def test_folder_only_grant_with_upload_and_delete(client, storage, make_us
     assert (
         await writer.delete("/folders", params={"path": path(storage, "inbox")})
     ).status_code == 403
-    assert (await writer.delete(f"/files/{task['file']['uuid']}")).status_code == 204
+    assert (await writer.delete(f"/files/{task['file']['uuid']}")).status_code == 200
 
 
 async def test_grant_changes_apply_at_once(client, storage, make_user):

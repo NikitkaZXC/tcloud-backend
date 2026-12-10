@@ -11,7 +11,7 @@
 
 - Загрузка с устройства (целиком или частями с докачкой), по ссылке или пачкой до 100 ссылок. Работают очереди с приоритетом, прогресс, отмена и вебхуки.
 - Проверка типа по содержимому и ClamAV. Шифрование AES-256-GCM включено по умолчанию, файлы больше лимита Telegram уходят частями.
-- Папки, поиск, превью, архивы (zip, 7z, tar.*), пользователи с ролями, гранты на папки и API-ключи.
+- Папки, поиск, превью, архивы (zip, 7z, tar.*), корзина с восстановлением и очисткой по сроку, пользователи с ролями, гранты на папки и API-ключи.
 
 Все возможности описаны в [docs/overview.md](docs/overview.md).
 
@@ -69,6 +69,7 @@ sequenceDiagram
 | Хранилища | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET\|PUT /storages/{id}/grants` (приглашения), `GET /invitations`, `POST /invitations/{id}/accept`, `GET /storages/activity` | каналы Telegram (принадлежат создателю), гранты владельца, индикаторы чтения и записи |
 | Папки | `GET\|POST\|DELETE /folders?path=`, `POST /folders/archive[/selection]` | листинг, создание, удаление, архив |
 | Файлы | `GET /files/{id}`, `/files/{id}/download`, `/files/{id}/thumb`, `/files/search`, `DELETE /files/{id}` | метаданные, скачивание с `Range`, превью, поиск |
+| Корзина | `GET\|DELETE /trash`, `POST /trash/{id}/restore`, `DELETE /trash/{id}` | удалённые файлы и папки, восстановление, удаление навсегда, очистка |
 | Загрузки | `POST /uploads`, `/uploads/sessions`, `/uploads/from-url`, `/uploads/batch` | загрузка целиком, частями, по ссылке, пачкой |
 | Торренты | `POST /uploads/torrents`, `/uploads/torrents/file`, `GET /uploads/torrents/{id}`, `POST /uploads/torrents/{id}/start`, `DELETE /uploads/torrents/{id}` | magnet или `.torrent` → выбор файлов → скачивание в папку ([docs/flows/torrents.md](docs/flows/torrents.md)) |
 | Задачи | `GET /tasks[/{id}]`, `POST /tasks/{id}/cancel\|priority\|retry`, `GET /tasks/{id}/archive` | статус, управление, готовый архив |

@@ -101,6 +101,11 @@ class TorrentSettingsServiceRead(SettingsGroup):
     file_max_kb: int = Field(default=8192, ge=1, le=16384)
 
 
+class TrashSettingsServiceRead(SettingsGroup):
+    enabled: bool = True
+    retention_days: Literal[1, 7, 30, 90] = 30
+
+
 class SettingsServiceRead(SettingsGroup):
     uploads: UploadSettingsServiceRead = Field(
         default_factory=UploadSettingsServiceRead
@@ -117,6 +122,7 @@ class SettingsServiceRead(SettingsGroup):
     torrents: TorrentSettingsServiceRead = Field(
         default_factory=TorrentSettingsServiceRead
     )
+    trash: TrashSettingsServiceRead = Field(default_factory=TrashSettingsServiceRead)
 
     def merged(self, patch: "SettingsServiceRead") -> "SettingsServiceRead":
         stored = self.model_dump(mode="json", exclude_unset=True)

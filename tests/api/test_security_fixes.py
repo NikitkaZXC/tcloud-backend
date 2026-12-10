@@ -86,7 +86,7 @@ async def test_telegram_writes_share_one_budget_except_root(
     file = (await upload(user, path(storage, "a.txt"), b"a"))["file"]
     url = f"/storages/{storage['id']}"
     assert (await user.patch(url, json={"name": "x"})).status_code == 200
-    assert (await user.delete(f"/files/{file['uuid']}")).status_code == 204
+    assert (await user.delete(f"/files/{file['uuid']}")).status_code == 200
     for response in (
         await user.patch(url, json={"name": "y"}),
         await user.delete(f"{url}/photo"),

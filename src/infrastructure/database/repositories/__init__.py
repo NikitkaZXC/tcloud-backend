@@ -6,6 +6,7 @@ from .invitation import InvitationRepository
 from .refresh_token import RefreshTokenRepository
 from .share import ShareRepository
 from .storage import StorageRepository
+from .trash import TrashRepository
 from .user import UserRepository
 
 __all__ = [
@@ -17,5 +18,6 @@ __all__ = [
     "RefreshTokenRepository",
     "ShareRepository",
     "StorageRepository",
+    "TrashRepository",
     "UserRepository",
 ]

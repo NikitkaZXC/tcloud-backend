@@ -256,7 +256,7 @@ WRITES = {
     "session": 201,
     "archive": 202,
     "selection archive": 202,
-    "file delete": 204,
+    "file delete": 200,
     "folder delete": 200,
     "grant": 202,
 }

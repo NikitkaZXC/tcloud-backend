@@ -14,6 +14,7 @@ from .storage import StorageService
 from .sweeper import TaskSweeper
 from .task import TaskService
 from .torrent import TorrentService
+from .trash import TrashPurger, TrashService
 from .upload import UploadService
 from .user import UserService
 from .user_auth import UserAuthService
@@ -33,6 +34,8 @@ __all__ = [
     "TaskService",
     "TaskSweeper",
     "TelegramGuardService",
+    "TrashPurger",
+    "TrashService",
     "UploadPipeline",
     "TorrentService",
     "UploadService",
