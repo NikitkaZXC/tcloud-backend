@@ -137,11 +137,11 @@ in Telegram is overwritten by the next sync.
 
 ## How many channels can still be created
 
-`GET /api/account` → `{telegram_connected, premium, file_limit, channels_used, channels_limit, previews_enabled, antivirus_enabled}`.
+`GET /api/account` → `{telegram_connected, premium, file_limit, channels_used, channels_limit, previews_enabled, antivirus_enabled, webdav_enabled}`.
 `file_limit` is the size of one Telegram message (2000/4000 MiB), that is the size of a **part** of a big file; the file size
 is no longer limited by it (flows/uploads.md, "Big files in parts").
 `previews_enabled` is root's `uploads.previews` setting (flows/settings.md), always present, independent of Telegram; the frontend
-hides the dashboard "Previews" block by it. `antivirus_enabled` is root's `uploads.antivirus` setting, the same way. `channels_used` is how many channels and
+hides the dashboard "Previews" block by it. `antivirus_enabled` is root's `uploads.antivirus` setting, the same way, and `webdav_enabled` is root's `webdav.enabled` (the frontend hides network drives by it). `channels_used` is how many channels and
 supergroups the API session account is in: all dialogs from all folders, including the archive (`iter_dialogs` without `folder`),
 whose entity is a `Channel` (broadcast channels, supergroups and gigagroups, own and foreign, tcloud storages and any
 others). Not counted: basic groups (`Chat`), private chats, bots, channels the account left or was banned from

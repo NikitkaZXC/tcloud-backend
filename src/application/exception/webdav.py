@@ -53,3 +53,9 @@ class WebdavOtherDriveError(TCloudError):
     """Raised when a MOVE destination is outside the drive of the request."""
 
     code = "dav_other_drive"
+
+
+class WebdavDisabledError(TCloudError):
+    """Raised when root has switched WebDAV drives off for the whole system."""
+
+    code = "webdav_disabled"
