@@ -48,7 +48,7 @@ services:
       retries: 30
 
   clamav:
-    image: clamav/clamav:1.5.4-debian
+    image: clamav/clamav:1.5.5-debian
     logging: *logging
     ports:
       - "127.0.0.1:3310:3310"
