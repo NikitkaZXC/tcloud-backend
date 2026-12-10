@@ -178,6 +178,12 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
 A `chat_folder` change by root syncs the folder at once; a Telegram error is logged, the setting is saved anyway.
 For admin and user the key is just stored.
 
+### `torrents`: torrent limits, count only for root
+
+Read from root's settings like `uploads.max_file_size`; for admin and user the keys are just stored. Keys, defaults
+and meaning: flows/torrents.md "Limits": `max_size_mb` (0), `max_files` (1000, 1…10000), `max_per_user` (2),
+`max_active` (3), `stall_minutes` (30), `metadata_minutes` (10), `choose_minutes` (60), `file_max_kb` (8192, ≤ 16384).
+
 ## Errors
 
 | Code | HTTP | When |

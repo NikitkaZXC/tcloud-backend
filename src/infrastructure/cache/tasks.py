@@ -115,11 +115,14 @@ return {generation, queue}
 """
 
 CANCEL = FINISHED + FIELD + """
+local HELD = {torrent = true, torrent_files = true}
 if redis.call('EXISTS', KEYS[1]) == 0 then return 'missing' end
 if finished[field('status')] then return 'finished' end
 redis.call('HSET', KEYS[1], 'cancel', 'true')
 local queue = waiting_queue()
-if queue and field('claimed') ~= queue then
+local waiting = field('waiting')
+local held = waiting and HELD[waiting.reason]
+if (queue and field('claimed') ~= queue) or held then
     redis.call('HSET', KEYS[1], 'status', cjson.encode('cancelled'), 'waiting', 'null',
         'error', cjson.encode({code = 'cancelled', message = 'task was cancelled'}))
     return 'cancelled'

@@ -16,11 +16,11 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends ffmpeg && \
+    apt-get install -y --no-install-recommends ffmpeg aria2 && \
     rm -rf /var/lib/apt/lists/*
 
 RUN useradd --create-home --uid 1000 appuser && \
-    mkdir -p /data/session /data/tmp && \
+    mkdir -p /data/session /data/tmp /data/torrents && \
     chown -R appuser:appuser /data
 
 ARG UV_SYNC_ARGS="--no-default-groups"

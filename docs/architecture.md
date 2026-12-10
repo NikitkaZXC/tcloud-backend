@@ -18,6 +18,9 @@ flowchart LR
     mq --> wp["worker-prepare"]
     mq --> wt["worker-telegram<br/>one replica"]
     wd -- "URLs, SSRF filter" --> web["Internet"]
+    wd -- "JSON-RPC, internal network<br/>tcloud_torrent_rpc" --> tor["torrent (aria2)<br/>own network, no tcloud_default"]
+    tor -- "peers, trackers, DHT" --> web
+    wd & tor --- tv[/"torrents volume"/]
     wp -- "INSTREAM" --> clam
     wt -- "upload client: sending, reads for archives" --> tg
     wd & wp -- "next stage" --> mq

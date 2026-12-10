@@ -19,7 +19,7 @@ from src.infrastructure.enums import TelegramSession, UploadQueue
 from src.infrastructure.integrations.telegram.factory import session_path
 from src.infrastructure.integrations.telegram.login import session_file
 from src.infrastructure.integrations.web import client as web
-from tests.fakes import FakeLogin, FakeScanner, FakeTelegram
+from tests.fakes import FakeLogin, FakeScanner, FakeTelegram, FakeTorrent
 
 ROOT_LOGIN = "root"
 ROOT_PASSWORD = "root-password"
@@ -66,6 +66,11 @@ def scanner() -> FakeScanner:
 
 
 @pytest.fixture
+def torrent() -> FakeTorrent:
+    return FakeTorrent()
+
+
+@pytest.fixture
 def upload_session() -> Iterator[Path]:
     path = session_file(session_path(TelegramSession.UPLOAD))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -102,9 +107,18 @@ def logins() -> dict[TelegramSession, FakeLogin]:
 
 @pytest.fixture
 def worker(
-    celery_workers: None, telegram: FakeTelegram, scanner: FakeScanner, monkeypatch
+    celery_workers: None,
+    telegram: FakeTelegram,
+    scanner: FakeScanner,
+    torrent: FakeTorrent,
+    tmp_path,
+    monkeypatch,
 ) -> Iterator[WorkerRuntime]:
-    runtime = WorkerRuntime(telegram=lambda: telegram, scanner=lambda: scanner)
+    monkeypatch.setattr(settings.torrent, "DIR", tmp_path / "torrents")
+    monkeypatch.setattr(settings.torrent, "POLL_INTERVAL", 0.02)
+    runtime = WorkerRuntime(
+        telegram=lambda: telegram, scanner=lambda: scanner, torrent=lambda: torrent
+    )
     monkeypatch.setattr(upload_tasks, "runtime", runtime)
     yield runtime
     runtime.shutdown()

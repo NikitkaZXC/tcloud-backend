@@ -90,6 +90,17 @@ class TelegramSettingsServiceRead(SettingsGroup):
     chat_folder: bool = True
 
 
+class TorrentSettingsServiceRead(SettingsGroup):
+    max_size_mb: int = Field(default=0, ge=0)
+    max_files: int = Field(default=1000, ge=1, le=10000)
+    max_per_user: int = Field(default=2, ge=0)
+    max_active: int = Field(default=3, ge=0)
+    stall_minutes: int = Field(default=30, ge=1)
+    metadata_minutes: int = Field(default=10, ge=1)
+    choose_minutes: int = Field(default=60, ge=1)
+    file_max_kb: int = Field(default=8192, ge=1, le=16384)
+
+
 class SettingsServiceRead(SettingsGroup):
     uploads: UploadSettingsServiceRead = Field(
         default_factory=UploadSettingsServiceRead
@@ -102,6 +113,9 @@ class SettingsServiceRead(SettingsGroup):
     )
     telegram: TelegramSettingsServiceRead = Field(
         default_factory=TelegramSettingsServiceRead
+    )
+    torrents: TorrentSettingsServiceRead = Field(
+        default_factory=TorrentSettingsServiceRead
     )
 
     def merged(self, patch: "SettingsServiceRead") -> "SettingsServiceRead":

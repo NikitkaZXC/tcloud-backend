@@ -302,6 +302,14 @@ works until it expires or is revoked, so revoke links that should stop working.
   `GET /api/account/webhook-secret`. Receivers reject timestamps more than 5 min away and repeated signatures
   (background-tasks.md, "Verifying the signature").
 
+## Torrents
+
+The BitTorrent daemon (aria2) runs in its own container on its own networks without access to `tcloud_default`
+(trackers, DHT and web seeds can point at internal addresses), its RPC is reachable only from `worker-download`
+over an internal network with `TORRENT_RPC_SECRET`, `make torrent-firewall` keeps it off LAN, loopback and the host, seeding stops when the download completes, file names are
+sanitized and every finished file is checked to be inside its task directory. Details and residual risks:
+flows/torrents.md "Security and isolation".
+
 ## Container and secrets
 
 - The app runs as `appuser` (uid 1000), read-only rootfs, writes go only to the volumes `session`, `tmp` and the tmpfs `/tmp`.

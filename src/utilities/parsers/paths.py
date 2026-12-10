@@ -22,6 +22,29 @@ def check_segment(segment: str, new: bool = False) -> None:
         raise InvalidPathError(f"path segment is longer than {SEGMENT_MAX} bytes")
 
 
+def clean_segment(raw: str) -> str | None:
+    segment = "".join(
+        (
+            "_"
+            if char in "/\\"
+            or char in BIDI_CONTROLS
+            or unicodedata.category(char) == "Cc"
+            else char
+        )
+        for char in unicodedata.normalize("NFC", raw)
+    ).strip()
+    if segment in ("", ".", ".."):
+        return None
+    if len(segment.encode()) > SEGMENT_MAX:
+        stem, dot, suffix = segment.rpartition(".")
+        if not stem or len(suffix) > 16:
+            stem, dot, suffix = segment, "", ""
+        tail = f"{dot}{suffix}"
+        room = SEGMENT_MAX - len(tail.encode())
+        segment = stem.encode()[:room].decode(errors="ignore") + tail
+    return segment
+
+
 def split_path(raw: str, new: bool = False) -> tuple[UUID, list[str]]:
     raw = unicodedata.normalize("NFC", raw)
     if len(raw) > PATH_MAX:

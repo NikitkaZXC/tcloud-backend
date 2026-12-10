@@ -70,6 +70,7 @@ sequenceDiagram
 | Папки | `GET\|POST\|DELETE /folders?path=`, `POST /folders/archive[/selection]` | листинг, создание, удаление, архив |
 | Файлы | `GET /files/{id}`, `/files/{id}/download`, `/files/{id}/thumb`, `/files/search`, `DELETE /files/{id}` | метаданные, скачивание с `Range`, превью, поиск |
 | Загрузки | `POST /uploads`, `/uploads/sessions`, `/uploads/from-url`, `/uploads/batch` | загрузка целиком, частями, по ссылке, пачкой |
+| Торренты | `POST /uploads/torrents`, `/uploads/torrents/file`, `GET /uploads/torrents/{id}`, `POST /uploads/torrents/{id}/start`, `DELETE /uploads/torrents/{id}` | magnet или `.torrent` → выбор файлов → скачивание в папку ([docs/flows/torrents.md](docs/flows/torrents.md)) |
 | Задачи | `GET /tasks[/{id}]`, `POST /tasks/{id}/cancel\|priority\|retry`, `GET /tasks/{id}/archive` | статус, управление, готовый архив |
 | Настройки | `GET\|PATCH\|DELETE /account/settings`, `GET /account`, `GET /account/webhook-secret` | настройки пользователя, сведения об аккаунте Telegram, ключ подписи вебхуков |
 | Здоровье | `GET /health` | БД, брокер, воркеры, Telegram, ClamAV, Redis |
@@ -104,12 +105,13 @@ cd tcloud-nginx && make up                 # 3. HTTPS снаружи, подкл
 
 | Команда | Что делает |
 |---|---|
-| `make up` | скачать образ и запустить API, воркеры, Flower, Postgres, RabbitMQ, Redis, ClamAV |
+| `make up` | скачать образ и запустить API, воркеры, Flower, Postgres, RabbitMQ, Redis, ClamAV, aria2 |
 | `make update` | то же, что `up`: пересоздаёт контейнеры с новым образом |
 | `make down` | остановить и удалить контейнеры (данные остаются в volume) |
 | `make logs` | логи API и воркеров |
 | `make build-local` | собрать `:local` из `Dockerfile` и запустить |
 | `make env` | `.env` из `.env.example` со сгенерированными секретами и ключами JWT |
+| `sudo make torrent-firewall` | Linux-хост: закрыть контейнеру торрентов локальную сеть, loopback и сам хост; `torrent-firewall-off` снимает правила ([docs/flows/torrents.md](docs/flows/torrents.md#host-firewall)) |
 | `make dev-up-all` / `make dev-down` | всё в Docker из исходников |
 | `make dev-up`, `make app`, `make worker-*`, `make flower` | локальные uvicorn и Celery, Postgres, RabbitMQ, Redis в Docker |
 | `make test` / `make test-all` / `make test-docker` | unit-тесты / все тесты / все тесты в Docker с ffmpeg |

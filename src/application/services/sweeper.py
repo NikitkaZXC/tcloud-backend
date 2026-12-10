@@ -5,13 +5,23 @@ from pathlib import Path
 
 from loguru import logger
 
-from src.application.services.temp import drop_session, remove_task_files, task_files
+from src.application.services.temp import (
+    cancel_children,
+    cancel_task,
+    drop_session,
+    remove_task_files,
+    task_files,
+)
 from src.config import settings
 from src.infrastructure.background import queue_sizes
 from src.infrastructure.cache import TaskStore
 from src.infrastructure.enums import TaskStatus
 
 LOST = {"code": "lost", "message": "the queue lost this task, upload the file again"}
+EXPIRED = {
+    "code": "torrent_expired",
+    "message": "no files were chosen in time, add the torrent again",
+}
 
 
 class TaskSweeper:
@@ -50,6 +60,17 @@ class TaskSweeper:
                     await self._store.deactivate(task_id)
                 continue
             await self._store.renew(task_id, task["path"])
+            waiting = task.get("waiting") or {}
+            if (
+                waiting.get("reason") == "torrent_files"
+                and waiting["until"] < time.time()
+            ):
+                logger.info("Torrent {}: no files chosen in time", task_id)
+                if await cancel_task(self._store, task_id, None) == "cancelled":
+                    await self._store.update(
+                        task_id, status=TaskStatus.FAILED, error=EXPIRED
+                    )
+                continue
             if not self._stale(task) or sizes.get(self._queue(task), 1):
                 continue
             if task_id not in self._suspects:
@@ -61,6 +82,7 @@ class TaskSweeper:
             )
             await self._store.release(task_id, task["path"])
             remove_task_files(task)
+            await cancel_children(self._store, task, None)
             lost += 1
         self._suspects = suspects
         return lost

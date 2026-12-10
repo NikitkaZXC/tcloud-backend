@@ -70,6 +70,7 @@ All endpoints are under `/api`. Auth is the `access` cookie or `X-API-Key`. The 
 | Folders | `GET\|POST\|DELETE /folders?path=`, `POST /folders/archive[/selection]` | listing, create, delete, archive |
 | Files | `GET /files/{id}`, `/files/{id}/download`, `/files/{id}/thumb`, `/files/search`, `DELETE /files/{id}` | metadata, download with `Range`, previews, search |
 | Uploads | `POST /uploads`, `/uploads/sessions`, `/uploads/from-url`, `/uploads/batch` | whole, chunked, from a URL, in batches |
+| Torrents | `POST /uploads/torrents`, `/uploads/torrents/file`, `GET /uploads/torrents/{id}`, `POST /uploads/torrents/{id}/start`, `DELETE /uploads/torrents/{id}` | magnet or `.torrent` → choose files → download into a folder ([docs/flows/torrents.md](docs/flows/torrents.md)) |
 | Tasks | `GET /tasks[/{id}]`, `POST /tasks/{id}/cancel\|priority\|retry`, `GET /tasks/{id}/archive` | status, control, finished archive |
 | Settings | `GET\|PATCH\|DELETE /account/settings`, `GET /account`, `GET /account/webhook-secret` | user settings, Telegram account info, webhook signing key |
 | Health | `GET /health` | DB, broker, workers, Telegram, ClamAV, Redis |
@@ -104,12 +105,13 @@ cd tcloud-nginx && make up                 # 3. HTTPS in front, joins tcloud-edg
 
 | Command | What it does |
 |---|---|
-| `make up` | pull the image and start the API, workers, Flower, Postgres, RabbitMQ, Redis, ClamAV |
+| `make up` | pull the image and start the API, workers, Flower, Postgres, RabbitMQ, Redis, ClamAV, aria2 |
 | `make update` | same as `up`: recreates the containers whose image changed |
 | `make down` | stop and remove the containers (data stays in the volumes) |
 | `make logs` | follow the API and worker logs |
 | `make build-local` | build `:local` from the `Dockerfile` and run it |
 | `make env` | `.env` from `.env.example` with generated secrets and JWT keys |
+| `sudo make torrent-firewall` | Linux host: keep the torrent container off LAN, loopback and the host; `torrent-firewall-off` removes it ([docs/flows/torrents.md](docs/flows/torrents.md#host-firewall)) |
 | `make dev-up-all` / `make dev-down` | everything in Docker from the sources |
 | `make dev-up`, `make app`, `make worker-*`, `make flower` | local uvicorn and Celery against Postgres, RabbitMQ, Redis in Docker |
 | `make test` / `make test-all` / `make test-docker` | unit tests / the whole suite / the whole suite in Docker with ffmpeg |

@@ -20,6 +20,7 @@ from src.application.services.file import layout
 from src.application.services.quota import record_send, record_upload_volume
 from src.application.services.storage import root_settings
 from src.application.services.temp import remove_task_files, temp_path
+from src.application.services.torrent_job import TorrentJob
 from src.application.services.user_auth import current_actor
 from src.application.services.webhook import notify
 from src.config import settings
@@ -33,6 +34,7 @@ from src.infrastructure.database.repositories import (
 )
 from src.infrastructure.enums import (
     MediaKind,
+    TaskSource,
     TaskStage,
     TaskStatus,
     TaskStep,
@@ -214,6 +216,9 @@ class UploadPipeline:
 
     async def _download(self, task: dict) -> None:
         params = task["params"]
+        if params.get("source") == TaskSource.TORRENT:
+            await TorrentJob(self).run(task)
+            return
         await self.stage(
             task, TaskStage.DOWNLOADING, params.get("size"), step=TaskStep.DOWNLOADING
         )

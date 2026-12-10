@@ -176,7 +176,11 @@ class UploadService:
         require_upload(actor, path, on_conflict)
 
     async def _new_task(
-        self, actor: Actor, data: UploadServiceCreate, batch_id: UUID | None
+        self,
+        actor: Actor,
+        data: UploadServiceCreate,
+        batch_id: UUID | None,
+        check_send: bool = True,
     ) -> tuple[dict, bool]:
         if not actor.is_admin:
             if data.skip_scan or data.allow_unscannable:
@@ -277,7 +281,8 @@ class UploadService:
             )
             await self._store.create(task)
             return task, False
-        await self._check_send(actor, task)
+        if check_send:
+            await self._check_send(actor, task)
         if not await self._store.lock_path(path, task["id"]):
             raise UploadInProgressError(f"{path} is already being uploaded")
         return task, True

@@ -9,19 +9,32 @@ from src.api.dependencies import get_actor, rate_limit_by_user
 from src.api.schemas import (
     BatchCreate,
     BatchResponse,
+    MagnetCreate,
     PriorityUpdate,
     TaskCountsResponse,
     TaskListParams,
     TaskListResponse,
     TaskResponse,
+    TorrentResponse,
+    TorrentStart,
+    TorrentStartResponse,
     UploadParams,
     UploadSessionParams,
     UploadSessionResponse,
     UrlUploadCreate,
 )
-from src.application.factory import get_service_task, get_service_upload
-from src.application.schemas import Actor, TaskServiceRead, UploadServiceCreate
-from src.application.services import TaskService, UploadService
+from src.application.factory import (
+    get_service_task,
+    get_service_torrent,
+    get_service_upload,
+)
+from src.application.schemas import (
+    Actor,
+    TaskServiceRead,
+    TorrentStartServiceCreate,
+    UploadServiceCreate,
+)
+from src.application.services import TaskService, TorrentService, UploadService
 from src.config import settings
 from src.infrastructure.archive import MEDIA_TYPES
 from src.utilities.formatters import FileSize
@@ -199,6 +212,90 @@ async def create_batch(
         UploadServiceCreate.model_validate(item.model_dump()) for item in data.items
     ]
     return await upload_service.create_batch(actor, items)
+
+
+@router.post(
+    path="/uploads/torrents",
+    dependencies=[
+        Depends(rate_limit_by_user("upload", settings.rate_limit.UPLOAD_USER))
+    ],
+    name="uploads:torrents:magnet",
+    summary="Add a torrent from a magnet link; the server fetches its file list",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def add_magnet(
+    data: MagnetCreate,
+    actor: Actor = Depends(get_actor),
+    torrent_service: TorrentService = Depends(get_service_torrent),
+) -> TorrentResponse:
+    return await torrent_service.add_magnet(actor, data.magnet)
+
+
+@router.post(
+    path="/uploads/torrents/file",
+    dependencies=[
+        Depends(rate_limit_by_user("upload", settings.rate_limit.UPLOAD_USER))
+    ],
+    name="uploads:torrents:file",
+    summary="Add a torrent from a .torrent file sent as the body; answers with its file list",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def add_torrent_file(
+    request: Request,
+    actor: Actor = Depends(get_actor),
+    torrent_service: TorrentService = Depends(get_service_torrent),
+) -> TorrentResponse:
+    return await torrent_service.add_file(actor, request.stream())
+
+
+@router.get(
+    path="/uploads/torrents/{task_id}",
+    name="uploads:torrents:get",
+    summary="Torrent task with its file list once the metadata is known",
+    status_code=status.HTTP_200_OK,
+)
+async def get_torrent(
+    task_id: UUID,
+    actor: Actor = Depends(get_actor),
+    torrent_service: TorrentService = Depends(get_service_torrent),
+) -> TorrentResponse:
+    return await torrent_service.get(actor, task_id)
+
+
+@router.post(
+    path="/uploads/torrents/{task_id}/start",
+    dependencies=[
+        Depends(rate_limit_by_user("upload", settings.rate_limit.UPLOAD_USER))
+    ],
+    name="uploads:torrents:start",
+    summary="Choose files (all by default) and the target folder, start the download",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def start_torrent(
+    task_id: UUID,
+    data: TorrentStart,
+    actor: Actor = Depends(get_actor),
+    torrent_service: TorrentService = Depends(get_service_torrent),
+) -> TorrentStartResponse:
+    return await torrent_service.start(
+        actor, task_id, TorrentStartServiceCreate.model_validate(data.model_dump())
+    )
+
+
+@router.delete(
+    path="/uploads/torrents/{task_id}",
+    name="uploads:torrents:cancel",
+    summary="Cancel a torrent: stops it, deletes partial data and its files not yet handed over",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def cancel_torrent(
+    task_id: UUID,
+    actor: Actor = Depends(get_actor),
+    torrent_service: TorrentService = Depends(get_service_torrent),
+    upload_service: UploadService = Depends(get_service_upload),
+) -> TaskResponse:
+    await torrent_service.get(actor, task_id)
+    return await upload_service.cancel(actor, task_id)
 
 
 @router.get(

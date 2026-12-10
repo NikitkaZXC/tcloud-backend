@@ -103,6 +103,12 @@ STATUS_BY_CODE = {
     "share_forbidden": status.HTTP_403_FORBIDDEN,
     "share_not_allowed": status.HTTP_403_FORBIDDEN,
     "share_quota_exceeded": status.HTTP_413_CONTENT_TOO_LARGE,
+    "torrent_invalid": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "torrent_unavailable": status.HTTP_503_SERVICE_UNAVAILABLE,
+    "torrent_failed": status.HTTP_502_BAD_GATEWAY,
+    "torrent_not_ready": status.HTTP_409_CONFLICT,
+    "invalid_selection": status.HTTP_422_UNPROCESSABLE_CONTENT,
+    "too_many_torrents": status.HTTP_429_TOO_MANY_REQUESTS,
 }
 
 

@@ -35,6 +35,17 @@ class TaskArchiveServiceRead(BaseModel):
     expires_at: datetime | None = None
 
 
+class TaskTorrentServiceRead(BaseModel):
+    name: str | None = None
+    info_hash: str
+    size: int | None = None
+    files: int | None = None
+    peers: int | None = None
+    seeders: int | None = None
+    download_speed: int | None = None
+    upload_speed: int | None = None
+
+
 class TaskServiceRead(BaseModel):
     id: UUID
     batch_id: UUID | None
@@ -60,6 +71,7 @@ class TaskServiceRead(BaseModel):
     warning_details: list[TaskWarningServiceRead]
     file: FileServiceRead | None
     archive: TaskArchiveServiceRead | None = None
+    torrent: TaskTorrentServiceRead | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -204,3 +204,53 @@ async def test_run_loop_survives_errors(store, monkeypatch):
         await asyncio.sleep(0.01)
     assert not loop.done()
     loop.cancel()
+
+
+async def torrent_parent(store, tmp_path, until: float, children=()) -> tuple:
+    task_id = uuid7()
+    file = tmp_path / f"{task_id}.torrent"
+    file.write_bytes(b"d4:infodee")
+    await store.create(
+        {
+            "id": task_id,
+            "status": "queued",
+            "path": "pack",
+            "waiting": {"reason": "torrent_files", "until": until},
+            "children": [[index, str(child)] for index, child in children],
+            "params": {"file": str(file)},
+        }
+    )
+    await store.activate(task_id)
+    return task_id, file
+
+
+async def test_unchosen_torrent_expires(store, redis, sizes, tmp_path):
+    import time
+
+    fresh, fresh_file = await torrent_parent(store, tmp_path, time.time() + 600)
+    old, old_file = await torrent_parent(store, tmp_path, time.time() - 1)
+    await TaskSweeper(store).sweep()
+    task = await store.get(old)
+    assert task["status"] == "failed" and task["error"]["code"] == "torrent_expired"
+    assert not old_file.exists() and str(old) not in await store.active_ids()
+    assert (await store.get(fresh))["status"] == "queued" and fresh_file.exists()
+
+
+async def test_cancelled_torrent_cancels_waiting_children(store, tmp_path):
+    from src.application.services.temp import cancel_task
+
+    child = uuid7()
+    await store.create(
+        {
+            "id": child,
+            "status": "queued",
+            "path": f"tcloud/x/{child}.bin",
+            "waiting": {"reason": "torrent"},
+            "params": {"file": str(tmp_path / "child.bin")},
+        }
+    )
+    await store.lock_path(f"tcloud/x/{child}.bin", child)
+    parent, _ = await torrent_parent(store, tmp_path, 2e9, [(1, child)])
+    assert await cancel_task(store, parent, None) == "cancelled"
+    assert (await store.get(child))["status"] == "cancelled"
+    assert not await store.path_locked(f"tcloud/x/{child}.bin")

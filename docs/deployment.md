@@ -1,19 +1,21 @@
 # Deployment
 
 `docker-compose.prod.yml`: `migrate` (one-shot), `app` (API), `worker-download`, `worker-prepare`, `worker-telegram`,
-`flower`, `postgres:19`, `rabbitmq:4`, `redis:8`, `clamav`. Service images and the `Dockerfile` base images are pinned by
+`flower`, `postgres:19`, `rabbitmq:4`, `redis:8`, `clamav`, `torrent` (aria2 BitTorrent daemon from the same image on its
+own networks, flows/torrents.md "Deployment"). Service images and the `Dockerfile` base images are pinned by
 digest (`name:tag@sha256:…`, the tag stays readable in the reference); Dependabot (`.github/dependabot.yml`, ecosystems
 `docker` and `docker-compose`, monthly, one grouped PR each, no major bumps of Postgres/Redis/RabbitMQ) moves tag and
 digest together.
-One image for the API and the workers: `python:3.14-slim` + ffmpeg + uv, runtime dependencies only, user `appuser`. No compiler in the image: every dependency must install from a prebuilt wheel (the only sdist is pure-Python `pyaes`); `tests/unit/test_image_wheels.py` checks `uv.lock` has a cp wheel for the image's Python on x86_64 and aarch64 and that the base image Python equals the CI one, so bumping the base image before wheels exist fails the tests instead of the release build.
+One image for the API, the workers and `torrent`: `python:3.14-slim` + ffmpeg + aria2 + uv, runtime dependencies only, user `appuser`. No compiler in the image: every dependency must install from a prebuilt wheel (the only sdist is pure-Python `pyaes`); `tests/unit/test_image_wheels.py` checks `uv.lock` has a cp wheel for the image's Python on x86_64 and aarch64 and that the base image Python equals the CI one, so bumping the base image before wheels exist fails the tests instead of the release build.
 `scripts/docker-entrypoint.sh` with `RUN_MIGRATIONS=1` applies migrations and then creates or updates the app database
 role (`python -m src.infrastructure.database.roles`, below), then runs the service command. In prod only the one-shot
 `migrate` service does this (as the schema owner); `app` starts after it exits successfully, and `app` and the workers run
 with `RUN_MIGRATIONS=0` as the app role.
 
 ```bash
-make env            # fill in TELEGRAM_API_ID / TELEGRAM_API_HASH in .env; Postgres, RabbitMQ, Redis and Flower passwords are generated
+make env            # fill in TELEGRAM_API_ID / TELEGRAM_API_HASH in .env; Postgres, RabbitMQ, Redis and Flower passwords and TORRENT_RPC_SECRET are generated (rerun after an update: prod compose needs every one of them)
 make up             # pull the image and start (nothing is built on the server)
+sudo make torrent-firewall   # Linux host: keep the torrent container off LAN, loopback and the host (flows/torrents.md "Host firewall"); rerun after reboot
 make logs
 ```
 
@@ -107,6 +109,7 @@ the volume was deleted or the session was terminated in Telegram. Without sign-i
 | `migrate` | Postgres owner `POSTGRES_USER` (the image superuser, owns the schema) | DDL: `alembic upgrade head`, then creates/updates `POSTGRES_APP_USER` |
 | `app`, workers | Postgres `POSTGRES_APP_USER` (default `tcloud_app`), Redis `REDIS_APP_USER`, RabbitMQ `RABBITMQ_USER` | Postgres: `CONNECT`, `USAGE` on `public`, `SELECT/INSERT/UPDATE/DELETE` on all tables, `USAGE/SELECT` on sequences; no DDL, no `TRUNCATE`, not a superuser. Redis: keys `tcloud:*` only, every command except `@dangerous` (`FLUSHALL`, `FLUSHDB`, `CONFIG`, `KEYS`, `DEBUG`, `SHUTDOWN`, `ACL`, `MONITOR`, `INFO`, …), no Pub/Sub channels |
 | `flower` | RabbitMQ `RABBITMQ_USER` | the broker only |
+| `torrent` | `TORRENT_RPC_SECRET` only | aria2 RPC on the internal `tcloud_torrent_rpc` (only `worker-download`), peers on `tcloud_torrent`; never on `tcloud_default` or `tcloud-flower`; no DB, Redis or broker |
 
 - Compose overrides `POSTGRES_USER`/`POSTGRES_PASSWORD` and `REDIS_USER`/`REDIS_PASSWORD` for `app` and the workers, so the
   owner and the Redis `default` passwords from `.env` never reach those containers.
