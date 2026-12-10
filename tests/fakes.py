@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -27,6 +28,30 @@ from src.infrastructure.integrations import (
 )
 from src.infrastructure.integrations.telegram.client import photo_size
 from src.infrastructure.integrations.telegram.login import session_file
+
+
+class OpenGuard:
+    def __init__(self) -> None:
+        self.acquired: list[str] = []
+        self.floods: list[tuple[str, int]] = []
+
+    async def acquire(self, action) -> None:
+        self.acquired.append(str(action))
+
+    async def flood(self, action, seconds: int) -> None:
+        self.floods.append((str(action), seconds))
+
+    @asynccontextmanager
+    async def lease(self):
+        self.acquired.append("download")
+
+        async def renew() -> None:
+            pass
+
+        yield renew
+
+    async def close(self) -> None:
+        pass
 
 
 def photo_sizes(data: bytes) -> list[tuple[types.TypePhotoSize, bytes | None]]:

@@ -43,6 +43,7 @@
   HS256, wrong `token_type`, deleted user; blocked by key, cookie and refresh gives `403`),
   `tests/unit/test_webhook.py` (one webhook in flight, retry with the fresh state), `tests/unit/test_telegram_client.py`
   (`TelegramClient` and `TelegramLogin` branches on a fake Telethon), `tests/unit/test_ci.py` (workflow token permissions and SHA pins).
+- Telegram guard: `tests/integration/test_telegram_guard.py` (two clients on one Redis share the rate, pauses propagate, breaker trips and resets, interactive before background, daily channel budget, shared download slots), `tests/api/test_telegram_guard.py` (dashboard roles, config, daily upload volume, parts in the send quota), `tests/unit/test_telegram_guarded.py` (AST: no Telethon outside the wrapper, every call guarded); unit tests that build a real `TelegramClient` give it `tests.fakes.OpenGuard`.
 - `tests/fakes.py`: `FakeTelegram` (channels and messages in memory, delay, FloodWait, network failures, a counter of
   concurrent sends) and `FakeScanner`. `tests/factories.py`: media samples (Pillow, ffmpeg lavfi).
 - Races: 100 parallel uploads with 2 worker-telegram threads, waiting in the `uploads.telegram` queue, the FloodWait pause,

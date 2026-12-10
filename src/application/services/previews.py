@@ -1,5 +1,4 @@
 import asyncio
-import time
 from pathlib import Path
 
 from loguru import logger
@@ -18,8 +17,11 @@ from src.infrastructure.database.models import FileDB
 from src.infrastructure.database.repositories import FileRepository
 from src.infrastructure.enums import MediaKind
 from src.infrastructure.integrations import (
+    Action,
     TelegramFloodWaitError,
+    TelegramPausedError,
     TelegramUnauthorizedError,
+    background,
 )
 from src.infrastructure.media import preview, thumbnail
 from src.infrastructure.security import seal
@@ -35,6 +37,13 @@ class PreviewBackfill:
         self._store = runtime.store
 
     async def run(self, owner: str) -> None:
+        with background():
+            try:
+                await self._run(owner)
+            except TelegramPausedError as error:
+                logger.warning("Preview backfill stopped: {}", error.message)
+
+    async def _run(self, owner: str) -> None:
         if not await self._store.hold_job(BACKFILL_JOB, owner):
             logger.info("Preview backfill already running, {} skipped", owner)
             return
@@ -71,20 +80,21 @@ class PreviewBackfill:
 
     async def _fill(self, file: FileDB, chat_id: int) -> bool:
         while True:
-            pause = self._runtime.telegram_resume_at - time.monotonic()
+            pause = await self._runtime.guard.paused(Action.DOWNLOAD)
             if pause > 0:
                 await asyncio.sleep(pause)
                 continue
             try:
                 data = await self._make(file, chat_id)
             except TelegramFloodWaitError as error:
-                self._runtime.telegram_resume_at = max(
-                    self._runtime.telegram_resume_at, time.monotonic() + error.seconds
-                )
                 logger.warning(
                     "Preview backfill: Telegram flood wait {} s", error.seconds
                 )
+                if not await self._runtime.guard.paused(Action.DOWNLOAD):
+                    await asyncio.sleep(error.seconds)
                 continue
+            except TelegramPausedError:
+                raise
             except TelegramUnauthorizedError:
                 await self._runtime.forget_telegram()
                 raise

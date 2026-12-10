@@ -4,6 +4,7 @@ from .auth import AuthService
 from .file import FileService
 from .folder import FolderService
 from .grant import GrantService
+from .guard import TelegramGuardService
 from .health import HealthService
 from .pipeline import UploadPipeline
 from .previews import PreviewBackfill
@@ -30,6 +31,7 @@ __all__ = [
     "StorageService",
     "TaskService",
     "TaskSweeper",
+    "TelegramGuardService",
     "UploadPipeline",
     "UploadService",
     "UserAuthService",

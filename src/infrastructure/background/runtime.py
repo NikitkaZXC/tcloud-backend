@@ -9,6 +9,7 @@ from src.infrastructure.cache import (
     TaskStore,
     TokenBlacklist,
 )
+from src.infrastructure.integrations.telegram import TelegramGuard
 
 
 class AppRuntime:
@@ -37,6 +38,7 @@ class AppRuntime:
             settings.upload.TMP_DIR, settings.upload.MIN_FREE_DISK_MB * MiB, store
         )
         self.media = MediaCache()
+        self.guard = TelegramGuard()
         self._tasks: set[asyncio.Task] = set()
         self.handoff_lock = asyncio.Lock()
 
@@ -47,3 +49,4 @@ class AppRuntime:
 
     async def stop(self) -> None:
         await asyncio.gather(*list(self._tasks), return_exceptions=True)
+        await self.guard.close()

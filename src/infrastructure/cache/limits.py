@@ -14,9 +14,12 @@ end
 local time = redis.call('TIME')
 local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
 redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
-local count = redis.call('ZCARD', key) + 1
+local hits = tonumber(ARGV[5] or '1')
+local count = redis.call('ZCARD', key) + hits
 if count <= limit and ARGV[4] == '1' then
-    redis.call('ZADD', key, now, now .. ':' .. ARGV[3])
+    for i = 1, hits do
+        redis.call('ZADD', key, now, now .. ':' .. ARGV[3] .. ':' .. i)
+    end
 end
 redis.call('PEXPIRE', key, window)
 local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')[2]
@@ -27,21 +30,66 @@ end
 return {count, math.ceil(retry / 1000)}
 """
 
+VOLUME_SCRIPT = """
+local key = KEYS[1]
+local window = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local size = tonumber(ARGV[3])
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+local items = redis.call('ZRANGE', key, 0, -1, 'WITHSCORES')
+local used = 0
+for i = 1, #items, 2 do
+    used = used + tonumber(string.match(items[i], ':(%d+)$'))
+end
+if ARGV[5] == '1' then
+    if size > 0 then
+        redis.call('ZADD', key, now, ARGV[4] .. ':' .. size)
+        redis.call('PEXPIRE', key, window)
+    end
+    return {1, used + size, 0}
+end
+if used + math.max(size, 1) > limit then
+    local retry = window
+    local freed = 0
+    for i = 1, #items, 2 do
+        freed = freed + tonumber(string.match(items[i], ':(%d+)$'))
+        if used - freed + math.max(size, 1) <= limit then
+            retry = tonumber(items[i + 1]) + window - now
+            break
+        end
+    end
+    return {0, used, math.ceil(retry / 1000)}
+end
+return {1, used, 0}
+"""
+
 
 class RateLimitStore:
     def __init__(self, redis: Redis) -> None:
         self._redis = redis
         self._script = redis.register_script(RATE_LIMIT_SCRIPT)
+        self._volume = redis.register_script(VOLUME_SCRIPT)
         self._prefix = f"{settings.redis.PREFIX}:{settings.rate_limit.PREFIX}"
 
     async def hit(
-        self, key: str, limit: int, window: int, record: bool = True
+        self, key: str, limit: int, window: int, record: bool = True, hits: int = 1
     ) -> tuple[int, int]:
         count, retry_after = await self._script(
             keys=[f"{self._prefix}:{key}"],
-            args=[window * 1000, limit, token_hex(8), int(record)],
+            args=[window * 1000, limit, token_hex(8), int(record), max(hits, 1)],
         )
         return int(count), int(retry_after)
+
+    async def volume(
+        self, key: str, size: int, limit: int, window: int, record: bool = False
+    ) -> tuple[bool, int, int]:
+        allowed, used, retry_after = await self._volume(
+            keys=[f"{self._prefix}:{key}"],
+            args=[window * 1000, limit, size, token_hex(8), int(record)],
+        )
+        return bool(allowed), int(used), int(retry_after)
 
     async def claim_once(self, key: str, ttl: int) -> bool:
         return bool(

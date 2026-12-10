@@ -1,5 +1,6 @@
 from .account import get_service_account
 from .auth import get_service_auth
+from .guard import get_service_guard
 from .health import get_service_health
 from .runtime import get_runtime
 from .settings import get_service_settings
@@ -21,6 +22,7 @@ __all__ = [
     "get_service_file",
     "get_service_folder",
     "get_service_grant",
+    "get_service_guard",
     "get_service_health",
     "get_service_settings",
     "get_service_share",

@@ -157,8 +157,9 @@ acts as `normal`.
 
 ## Telegram send quota
 
-All uploads go through one Telegram account, so every user except root has a quota on tasks
-that will send a file to Telegram: `RATE_LIMIT_TELEGRAM_SEND_MINUTE_USER` (30 / 60 s) and
+All uploads go through one Telegram account, so every user except root has a quota on the **Telegram messages** their tasks
+will send (a big file split into N parts counts N; the API counts `ceil(stored size / 2000 MiB)` at creation and the worker
+records any extra parts of the real split, `params.quota_parts`, telegram-guard.md): `RATE_LIMIT_TELEGRAM_SEND_MINUTE_USER` (30 / 60 s) and
 `RATE_LIMIT_TELEGRAM_SEND_DAY_USER` (2000 / 86400 s), a sliding window like the other rules (security.md). Both rules
 are checked without recording when a task is created, before the path lock (`POST /api/uploads`, `POST /api/uploads/sessions`,
 `/uploads/from-url`, every item of `/uploads/batch` and `POST /api/tasks/{id}/retry`), and the send is recorded in both windows
@@ -168,6 +169,14 @@ quota; parallel requests between the check and the record can exceed the limit s
 neither (they do not write to Telegram). Exceeding it gives `429 send_quota_exceeded` with `retry_after`, `limit`, `window` and the
 `Retry-After` header; in a batch, in the `error` of its item. Admin counts too, root does not. Switch it off together with the
 other limits: `RATE_LIMIT_ENABLED=false`.
+
+## Daily upload volume
+
+Users (not admins or root) may upload at most root's `daily_upload_gb` (50 GB, `PATCH /api/telegram/guard/config`, `0` = off)
+per rolling 24 hours. Checked at task creation together with the send quota (device, session, URL with or without `size`,
+batch items, retry; public link uploads always count, against the link creator) and recorded when the task is queued; a URL
+without `size` is recorded by the worker after the download. Over it: `429 daily_upload_limit` with `retry_after`, `limit`
+and `used` (bytes in the window). Details: telegram-guard.md, "Per-user limits on top".
 
 ## Task control
 
@@ -400,7 +409,7 @@ The codes are stable, new ones may be added; show an unknown code as its `messag
 | `queue` | `queue`: `uploads.download` / `uploads.prepare` / `uploads.telegram` / `archives.build` | waiting for a worker in the queue (`reason` = `queue:{queue}`), the position is `queue_position` |
 | `disk_slots` | none | waiting for disk space on the server (`UPLOAD_MAX_FILES_ON_DISK`) |
 | `retry` | none | the Telegram or ClamAV network is unavailable, retry in `seconds` |
-| `flood_wait` | none | Telegram asked for a pause (FloodWait), all uploads wait `seconds` |
+| `flood_wait` | none | Telegram asked for a pause (FloodWait); the Telegram guard pauses sends in every process, all uploads wait `seconds` |
 
 `warnings` is a list of English strings (as before), `warning_details` the same warnings in order as
 `{code, params, message}`:

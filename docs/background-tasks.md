@@ -20,7 +20,7 @@ flowchart LR
 |---|---|---|---|
 | `uploads.download` | `worker-download` | `UPLOAD_DOWNLOAD_CONCURRENCY` (4) | any number |
 | `uploads.prepare` | `worker-prepare` | `UPLOAD_PREPARE_CONCURRENCY` (4) | any number |
-| `uploads.telegram` | `worker-telegram` | `TELEGRAM_CONCURRENCY` (2) | **one**: a shared FloodWait pause and one session |
+| `uploads.telegram` | `worker-telegram` | `TELEGRAM_CONCURRENCY` (2) | **one**: one session (the FloodWait pause itself is shared in Redis, telegram-guard.md) |
 | `archives.build` | `worker-telegram` | the same threads | the same replica: an archive reads files from Telegram with the `upload` session |
 
 An archive build (`POST /api/folders/archive` and `POST /api/folders/archive/selection`, flows/folders-and-files.md) is a task of the same kind as an upload (status,
@@ -46,8 +46,8 @@ encrypted photos, GIFs and videos without `files.thumbnail` (the partial index `
 (`file_body`), makes the preview with the same code as at upload time (video: an ffmpeg frame, then `preview`), encrypts it with the
 file key (`seal`) and writes `UPDATE … WHERE thumbnail IS NULL AND encryption_header = the one read` without changing
 `updated_at`: a file that was replaced meanwhile (`replace`, a new key) does not get someone else's preview. While reading, the storage's `read`
-indicator is lit (`tracked`). FloodWait: wait and retry the same file, also setting the shared pause `telegram_resume_at`
-for uploads; any other error (no message, file changed, no space, broken file) is a warning and the next file;
+indicator is lit (`tracked`). The backfill runs as background work of the [Telegram guard](telegram-guard.md) (it yields to user actions and
+stops when the circuit breaker opens). FloodWait: the guard pauses `download` for every process; the task waits and retries the same file; any other error (no message, file changed, no space, broken file) is a warning and the next file;
 `telegram_unauthorized` stops the task; before each batch the task re-reads root's settings and, if
 `uploads.previews` was switched off, finishes. A repeated run is idempotent: only files without previews are taken, so
 the ones skipped last time are tried again. Only one task runs at a time: the Redis key `job:previews` with the
@@ -340,7 +340,7 @@ flowchart LR
     queue["queue<br/>reason queue:{queue}<br/>has queue_position"]
     slots["disk_slots<br/>worker-download waits for a slot<br/>UPLOAD_MAX_FILES_ON_DISK"]
     retry["retry<br/>Telegram or ClamAV network,<br/>seconds until the retry"]
-    flood["flood_wait<br/>pause of all uploads<br/>worker-telegram"]
+    flood["flood_wait<br/>shared guard pause in Redis<br/>every process"]
     queue -- CLAIM --> work
     work -- "_handoff: next stage" --> queue
     work -- "_disk_slot" --> slots -- slot acquired --> work
@@ -411,8 +411,9 @@ If the broker is unavailable, the pass is skipped.
 
 ## Failures
 
-- **FloodWait.** A short one (≤ 60 s) Telethon waits out by itself. If the wait is longer but not above `TELEGRAM_FLOOD_MAX_WAIT`,
-  all `worker-telegram` uploads pause (`waiting.reason = flood_wait`). If it is longer still, the task fails with `retry_after`.
+- **FloodWait.** The Telegram guard (telegram-guard.md) records it in Redis as a pause of the action class for every process;
+  a short one (≤ 60 s) the client sleeps out and retries. If the wait is longer but not above `TELEGRAM_FLOOD_MAX_WAIT`,
+  uploads wait for the shared pause (`waiting.reason = flood_wait`). If it is longer still, the task fails with `retry_after`.
 - **Telegram and ClamAV network.** `UPLOAD_RETRIES` retries with a pause of `UPLOAD_RETRY_DELAY × 2^n` (`waiting.reason = retry`).
 - **The DB write failed** after sending: the Telegram message is deleted.
 - **An API restart** does not touch tasks: they are in RabbitMQ and Redis. Temp files older than `UPLOAD_LOCK_TTL` are deleted at

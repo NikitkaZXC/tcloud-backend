@@ -109,6 +109,12 @@ class SendQuotaExceededError(TCloudError):
     code = "send_quota_exceeded"
 
 
+class DailyUploadLimitError(TCloudError):
+    """Raised when a user would upload more bytes in 24 hours than allowed."""
+
+    code = "daily_upload_limit"
+
+
 class TempQuotaExceededError(TCloudError):
     """Raised when a user's temporary files would take more than the per-user quota."""
 
@@ -125,3 +131,9 @@ class ScanBypassForbiddenError(TCloudError):
     """Raised when a non-admin asks to skip or relax the antivirus scan."""
 
     code = "scan_bypass_forbidden"
+
+
+class InvalidGuardConfigError(TCloudError):
+    """Raised when a Telegram guard setting is out of its allowed range."""
+
+    code = "invalid_guard_config"

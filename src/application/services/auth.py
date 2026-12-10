@@ -33,6 +33,7 @@ from src.infrastructure.integrations import (
     TelegramPasswordNeededError,
     TelegramSessionTooFreshError,
     TelegramUnauthorizedError,
+    background,
     session_exists,
 )
 from src.utilities.errors import TCloudError
@@ -64,7 +65,8 @@ async def forget_deleted(
     try:
         async with session_factory() as session:
             files = FileService(session, runtime, StorageService(session, runtime))
-            await files.forget_messages(chat_id, message_ids)
+            with background():
+                await files.forget_messages(chat_id, message_ids)
     except Exception:
         logger.exception("Could not forget messages deleted in {}", chat_id)
 

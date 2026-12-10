@@ -12,6 +12,7 @@ from src.infrastructure.integrations.telegram import (
 )
 from src.infrastructure.integrations.telegram import client as telegram
 from src.infrastructure.integrations.telegram.client import translate_errors
+from tests.fakes import OpenGuard
 
 
 class FakeTelethon:
@@ -37,6 +38,7 @@ class FakeTelethon:
 
 def _client(fake: FakeTelethon, workers: int = 4) -> telegram.TelegramClient:
     client = telegram.TelegramClient.__new__(telegram.TelegramClient)
+    client.guard = OpenGuard()
     client._client, client.upload_workers = fake, workers
     return client
 
@@ -124,6 +126,7 @@ class ThumbTelethon:
 
 def _thumb_client() -> tuple[telegram.TelegramClient, ThumbTelethon]:
     client = telegram.TelegramClient.__new__(telegram.TelegramClient)
+    client.guard = OpenGuard()
     client._client = ThumbTelethon()
     return client, client._client
 
@@ -197,6 +200,7 @@ class FakeHistory:
 async def test_find_sent_returns_our_files_after_the_floor():
     history = FakeHistory([])
     client = telegram.TelegramClient.__new__(telegram.TelegramClient)
+    client.guard = OpenGuard()
     client._client, client._wanted = history, False
     assert await client.last_message_id(1) == 0
     history.messages = [

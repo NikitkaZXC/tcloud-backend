@@ -23,6 +23,8 @@ commit.** A new diagram is a ` ```mermaid ` block; before committing check that 
 | [redis.md](redis.md) | Redis key map: tasks, queues, locks, heartbeat, activity, tokens |
 | [security.md](security.md) | access, file checks, ClamAV, SSRF, container, secrets |
 | [integrations.md](integrations.md) | Telegram (Telethon) and its limits, ClamAV, outgoing HTTP |
+| [telegram-guard.md](telegram-guard.md) | the account-wide Telegram governor: action classes, pacing and priority, shared FloodWait pause (diagrams), circuit breaker, config reference, dashboard API |
+| [account-safety.md](account-safety.md) | how to keep the Telegram account from being limited or banned: number, 2FA, sessions, Premium, bulk deletes |
 | [background-tasks.md](background-tasks.md) | Celery and RabbitMQ: queue diagram, upload path (sequence), statuses and waiting codes (state), priorities, cancel, limits, FloodWait, webhooks |
 
 ### Working on the project

@@ -57,7 +57,7 @@ the volume was deleted or the session was terminated in Telegram. Without sign-i
 - `make env` puts the RS256 JWT keys into `certs/` (they never get into git or the image), compose mounts them into `/certs` read-only.
   Cookies are `Secure` (`JWT_SECURE=true`): TLS is required outside. The app in the container is uid 1000: on Linux, if you are not uid 1000,
   run `sudo chown 1000 certs/jwt-private.pem`, otherwise the API does not start (`JWT key ... is not readable`).
-- `worker-telegram` is exactly one replica (a shared FloodWait pause and one session), it listens on `uploads.telegram` and
+- `worker-telegram` is exactly one replica (one session; Telegram pacing and FloodWait pauses are shared by all processes in Redis, telegram-guard.md), it listens on `uploads.telegram` and
   `archives.build` (folder archive builds); parallelism is
   `TELEGRAM_CONCURRENCY` and `TELEGRAM_UPLOAD_WORKERS`. `worker-download` and `worker-prepare` can be scaled
   with replicas (`docker compose up --scale worker-prepare=2`), threads per replica are `UPLOAD_DOWNLOAD_CONCURRENCY` and

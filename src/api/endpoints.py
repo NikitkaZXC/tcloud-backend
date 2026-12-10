@@ -6,6 +6,7 @@ from src.api.routes import (
     file_router,
     file_stream_router,
     folder_router,
+    guard_router,
     invitation_router,
     public_share_router,
     settings_router,
@@ -25,6 +26,7 @@ limited = [Depends(rate_limit_api)]
 routers.include_router(router=auth_router)
 routers.include_router(router=user_router, dependencies=limited)
 routers.include_router(router=system_router)
+routers.include_router(router=guard_router, dependencies=limited)
 routers.include_router(
     router=telegram_router, dependencies=[Depends(get_root), *limited]
 )

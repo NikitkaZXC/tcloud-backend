@@ -3,7 +3,7 @@ import inspect
 import os
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import aclosing, contextmanager
+from contextlib import aclosing, asynccontextmanager, contextmanager
 from functools import wraps
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from src.infrastructure.integrations.telegram.exception import (
     TelegramUnauthorizedError,
     TelegramUnavailableError,
 )
+from src.infrastructure.integrations.telegram.guard import Action, TelegramGuard
 from src.infrastructure.integrations.telegram.schemas import (
     Authorization,
     ChannelInfo,
@@ -70,12 +71,14 @@ TRANSIENT = (
     errors.FilePartMissingError,
 )
 
+FLOODS = (errors.FloodWaitError, errors.FloodPremiumWaitError)
+
 
 @contextmanager
 def translated():
     try:
         yield
-    except errors.FloodWaitError as error:
+    except FLOODS as error:
         raise TelegramFloodWaitError(error.seconds) from error
     except TRANSIENT as error:
         raise TelegramUnavailableError(str(error) or type(error).__name__) from error
@@ -132,6 +135,18 @@ def translate_errors(method):
             return await method(*args, **kwargs)
 
     return wrapper
+
+
+def guarded(action: Action):
+    def decorate(method):
+        @translate_errors
+        @wraps(method)
+        async def wrapper(self, *args, **kwargs):
+            return await self._paced(action, lambda: method(self, *args, **kwargs))
+
+        return wrapper
+
+    return decorate
 
 
 def photo_bytes(size: types.TypePhotoSize) -> int:
@@ -191,15 +206,35 @@ class TelegramClient:
     ) -> None:
         self.upload_workers = upload_workers
         self.authorized = False
+        self.guard = TelegramGuard()
         session.parent.mkdir(parents=True, exist_ok=True)
         self._client = TelethonClient(
             str(session),
             api_id,
             api_hash,
-            flood_sleep_threshold=FLOOD_SLEEP_THRESHOLD,
+            flood_sleep_threshold=0,
             device_model=device_model,
             receive_updates=receive_updates,
         )
+
+    async def _paced(self, action: Action, call: Callable[[], Awaitable]):
+        while True:
+            await self.guard.acquire(action)
+            try:
+                return await call()
+            except FLOODS as error:
+                await self.guard.flood(action, error.seconds)
+                if error.seconds > FLOOD_SLEEP_THRESHOLD:
+                    raise
+
+    @asynccontextmanager
+    async def _downloading(self):
+        async with self.guard.lease() as renew:
+            try:
+                yield renew
+            except FLOODS as error:
+                await self.guard.flood(Action.DOWNLOAD, error.seconds)
+                raise
 
     async def ensure_connected(self) -> None:
         if not self._wanted or self._client.is_connected():
@@ -262,6 +297,7 @@ class TelegramClient:
     async def stop(self) -> None:
         self._wanted = False
         await self._client.disconnect()
+        await self.guard.close()
 
     def connected(self) -> bool:
         return self._client.is_connected()
@@ -295,7 +331,7 @@ class TelegramClient:
         Path(self._name).unlink(missing_ok=True)
         self.authorized = False
 
-    @translate_errors
+    @guarded(Action.READ)
     async def authorizations(self) -> list[Authorization]:
         result = await self._client(functions.account.GetAuthorizationsRequest())
         return [
@@ -312,7 +348,7 @@ class TelegramClient:
             for item in result.authorizations
         ]
 
-    @translate_errors
+    @guarded(Action.EDIT)
     async def revoke(self, authorization_hash: int) -> None:
         await self._client(
             functions.account.ResetAuthorizationRequest(hash=authorization_hash)
@@ -354,11 +390,11 @@ class TelegramClient:
         )
         await self._client.catch_up()
 
-    @translate_errors
+    @guarded(Action.READ)
     async def is_premium(self) -> bool:
         return bool((await self._client.get_me()).premium)
 
-    @translate_errors
+    @guarded(Action.READ)
     async def channels_used(self) -> int:
         return sum(
             [1 async for dialog in self._client.iter_dialogs() if dialog.is_channel]
@@ -378,7 +414,7 @@ class TelegramClient:
             await self._client.get_dialogs()
             return await self._client.get_input_entity(chat_id)
 
-    @translate_errors
+    @guarded(Action.CREATE)
     async def create_channel(self, title: str, about: str) -> int:
         try:
             result = await self._client(
@@ -395,7 +431,7 @@ class TelegramClient:
             ) from error
         return utils.get_peer_id(result.chats[0])
 
-    @translate_errors
+    @guarded(Action.EDIT)
     async def sync_folder(self, title: str, chat_ids: list[int]) -> None:
         result = await self._client(functions.messages.GetDialogFiltersRequest())
         folders = [
@@ -446,7 +482,7 @@ class TelegramClient:
             )
         )
 
-    @translate_errors
+    @guarded(Action.DELETE)
     async def delete_channel(self, chat_id: int) -> None:
         try:
             channel = await self._peer(chat_id)
@@ -454,7 +490,7 @@ class TelegramClient:
         except ValueError, errors.ChannelInvalidError, errors.ChannelPrivateError:
             logger.warning("Telegram channel {} is already gone", chat_id)
 
-    @translate_errors
+    @guarded(Action.READ)
     async def check_channel(self, chat_id: int) -> None:
         try:
             channel = await self._entity(chat_id)
@@ -487,12 +523,10 @@ class TelegramClient:
         async def one(chat_id: int) -> tuple[int, ChannelInfo] | None:
             async with limit:
                 try:
-                    full = await self._client(
-                        functions.channels.GetFullChannelRequest(
-                            await self._peer(chat_id)
-                        )
+                    full = await self._paced(
+                        Action.READ, lambda: self._full_channel(chat_id)
                     )
-                except errors.FloodWaitError:
+                except FLOODS:
                     raise
                 except (ValueError, errors.RPCError) as error:
                     logger.warning(
@@ -507,7 +541,12 @@ class TelegramClient:
 
         return dict(item for item in await asyncio.gather(*map(one, chat_ids)) if item)
 
-    @translate_errors
+    async def _full_channel(self, chat_id: int):
+        return await self._client(
+            functions.channels.GetFullChannelRequest(await self._peer(chat_id))
+        )
+
+    @guarded(Action.EDIT)
     async def edit_title(self, chat_id: int, title: str) -> None:
         try:
             await self._client(
@@ -516,7 +555,7 @@ class TelegramClient:
         except errors.ChatNotModifiedError:
             pass
 
-    @translate_errors
+    @guarded(Action.EDIT)
     async def edit_about(self, chat_id: int, about: str) -> None:
         try:
             await self._client(
@@ -527,7 +566,7 @@ class TelegramClient:
         except errors.ChatAboutNotModifiedError:
             pass
 
-    @translate_errors
+    @guarded(Action.EDIT)
     async def set_photo(self, chat_id: int, path: Path) -> None:
         uploaded = await self._client.upload_file(str(path))
         photo = types.InputChatUploadedPhoto(file=uploaded)
@@ -535,7 +574,7 @@ class TelegramClient:
             functions.channels.EditPhotoRequest(await self._peer(chat_id), photo)
         )
 
-    @translate_errors
+    @guarded(Action.EDIT)
     async def delete_photo(self, chat_id: int) -> None:
         try:
             await self._client(
@@ -548,9 +587,9 @@ class TelegramClient:
 
     @translate_errors
     async def photo(self, chat_id: int) -> bytes | None:
-        return await self._client.download_profile_photo(
-            await self._entity(chat_id), file=bytes
-        )
+        entity = await self._paced(Action.READ, lambda: self._entity(chat_id))
+        async with self._downloading():
+            return await self._client.download_profile_photo(entity, file=bytes)
 
     @translate_errors
     async def send(
@@ -588,15 +627,19 @@ class TelegramClient:
             elif media.kind == MediaKind.ANIMATION:
                 attributes.append(types.DocumentAttributeAnimated())
         handle = await self.upload(path, progress, span)
-        message = await self._client.send_file(
-            await self._peer(chat_id),
-            handle,
-            caption=caption,
-            force_document=as_file,
-            attributes=attributes,
-            thumb=str(thumb) if thumb else None,
-            supports_streaming=not as_file,
-            silent=True,
+        peer = await self._paced(Action.READ, lambda: self._peer(chat_id))
+        message = await self._paced(
+            Action.SEND,
+            lambda: self._client.send_file(
+                peer,
+                handle,
+                caption=caption,
+                force_document=as_file,
+                attributes=attributes,
+                thumb=str(thumb) if thumb else None,
+                supports_streaming=not as_file,
+                silent=True,
+            ),
         )
         file = message.file
         return SentFile(
@@ -607,12 +650,12 @@ class TelegramClient:
             file.height,
         )
 
-    @translate_errors
+    @guarded(Action.READ)
     async def last_message_id(self, chat_id: int) -> int:
         messages = await self._client.get_messages(await self._peer(chat_id), limit=1)
         return messages[0].id if messages else 0
 
-    @translate_errors
+    @guarded(Action.READ)
     async def find_sent(
         self, chat_id: int, after: int, caption: str
     ) -> list[tuple[str | None, SentFile]]:
@@ -682,7 +725,7 @@ class TelegramClient:
             return types.InputFileBig(file_id, parts, path.name)
         return types.InputFile(file_id, parts, path.name, md5_checksum="")
 
-    @translate_errors
+    @guarded(Action.READ)
     async def message_media(self, chat_id: int, message_id: int) -> tuple[object, int]:
         message = await self._client.get_messages(
             await self._peer(chat_id), ids=message_id
@@ -691,7 +734,7 @@ class TelegramClient:
             raise TelegramMessageGoneError("telegram message with this file is gone")
         return message.media, media_size(message.media) or message.file.size
 
-    @translate_errors
+    @guarded(Action.READ)
     async def messages_media(
         self, chat_id: int, message_ids: list[int]
     ) -> dict[int, tuple[object, int]]:
@@ -731,30 +774,36 @@ class TelegramClient:
             return None
         fitting = [size for size in sizes if max(size.w, size.h) <= THUMB_SIDE]
         best = fitting[-1] if fitting else sizes[0]
-        return await self._client.download_media(media, file=bytes, thumb=best.type)
+        async with self._downloading():
+            return await self._client.download_media(media, file=bytes, thumb=best.type)
 
     @translate_errors
     async def iter_media(self, media, offset: int, length: int) -> AsyncIterator[bytes]:
         start = offset - offset % CHUNK
         skip = offset - start
         location, extra = download_location(media)
-        async for part in self._client.iter_download(
-            location, offset=start, request_size=CHUNK, **extra
-        ):
-            part = part[skip:]
-            skip = 0
-            if len(part) >= length:
-                yield part[:length]
-                return
-            length -= len(part)
-            yield part
+        async with self._downloading() as renew:
+            async for part in self._client.iter_download(
+                location, offset=start, request_size=CHUNK, **extra
+            ):
+                await renew()
+                part = part[skip:]
+                skip = 0
+                if len(part) >= length:
+                    yield part[:length]
+                    return
+                length -= len(part)
+                yield part
 
     @translate_errors
     async def delete(self, chat_id: int, message_ids: list[int]) -> None:
         if not message_ids:
             return
-        entity = await self._peer(chat_id)
+        entity = await self._paced(Action.READ, lambda: self._peer(chat_id))
         for start in range(0, len(message_ids), BATCH):
-            await self._client.delete_messages(
-                entity, message_ids[start : start + BATCH]
+            await self._paced(
+                Action.DELETE,
+                lambda start=start: self._client.delete_messages(
+                    entity, message_ids[start : start + BATCH]
+                ),
             )

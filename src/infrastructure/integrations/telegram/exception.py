@@ -85,3 +85,21 @@ class TelegramSessionTooFreshError(TCloudError):
     """Raised when Telegram forbids a new session to end other sessions yet."""
 
     code = "session_too_fresh"
+
+
+class TelegramPausedError(TCloudError):
+    """Raised when the circuit breaker stops background Telegram work."""
+
+    code = "telegram_paused"
+
+
+class TelegramBusyError(TCloudError):
+    """Raised when every Telegram download slot stays taken for too long."""
+
+    code = "telegram_busy"
+
+
+class TelegramDailyLimitError(TCloudError):
+    """Raised when the account-wide daily budget of an action is spent."""
+
+    code = "telegram_limit"

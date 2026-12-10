@@ -1,8 +1,10 @@
 from .client import TRANSIENT, TelegramClient
 from .exception import (
     ChannelCheckError,
+    TelegramBusyError,
     TelegramChannelsLimitError,
     TelegramCodeInvalidError,
+    TelegramDailyLimitError,
     TelegramError,
     TelegramFileReferenceError,
     TelegramFloodWaitError,
@@ -10,16 +12,25 @@ from .exception import (
     TelegramMessageGoneError,
     TelegramPasswordInvalidError,
     TelegramPasswordNeededError,
+    TelegramPausedError,
     TelegramPhoneInvalidError,
     TelegramSessionTooFreshError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
 )
 from .factory import create_login, create_telegram, session_exists
+from .guard import Action, GuardConfig, TelegramGuard, background
 from .login import TelegramLogin
 from .schemas import Authorization, ChannelInfo, SentFile
 
 __all__ = [
+    "Action",
+    "GuardConfig",
+    "TelegramGuard",
+    "TelegramBusyError",
+    "TelegramDailyLimitError",
+    "TelegramPausedError",
+    "background",
     "TRANSIENT",
     "Authorization",
     "ChannelCheckError",

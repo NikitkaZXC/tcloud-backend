@@ -63,6 +63,7 @@ sequenceDiagram
 | Вход | `POST /auth/signin`, `/auth/refresh`, `/auth/logout`, `GET\|DELETE /auth/sessions` | JWT в HttpOnly-куках, свои сеансы |
 | Регистрация | `GET /auth/register/challenge`, `POST /auth/register`, `POST /users/{id}/approve` | proof-of-work, аккаунт ждёт одобрения админа |
 | Telegram (root) | `POST /telegram/{api\|upload\|download}/qr\|code\|sign-in\|password` | вход в сессии Telegram |
+| Защита Telegram | `GET /telegram/guard` (admin), `POST /telegram/guard/resume`, `PATCH /telegram/guard/config` (root) | общие для аккаунта лимиты Telegram, паузы FloodWait, предохранитель ([docs/telegram-guard.md](docs/telegram-guard.md), [безопасность аккаунта](docs/account-safety.md)) |
 | Пользователи | `GET\|POST /users`, `PUT /users/{id}/grants`, `POST /users/{id}/api-keys`, `GET /users/{id}/sessions` | пользователи, гранты, API-ключи, сеансы (root) |
 | Публичные ссылки | `POST\|GET /shares`, `GET /storages/{id}/shares`, `GET /storages/{id}/access`, `PATCH\|DELETE /shares/{id}`, `POST /shares/close`; публичные `/public/shares/{token}[/items\|/unlock\|/uploads\|/files/{id}/download\|thumb]` | доступ без аккаунта к хранилищу, папке или файлу: просмотр, приём файлов или оба, пароль, срок, лимиты |
 | Хранилища | `GET\|POST /storages`, `PATCH\|DELETE /storages/{id}`, `GET\|PUT /storages/{id}/grants` (приглашения), `GET /invitations`, `POST /invitations/{id}/accept`, `GET /storages/activity` | каналы Telegram (принадлежат создателю), гранты владельца, индикаторы чтения и записи |

@@ -24,6 +24,7 @@ from .folder import (
     FolderResponse,
     SelectionArchiveCreate,
 )
+from .guard import TelegramGuardConfigUpdate, TelegramGuardResponse
 from .settings import SettingsResponse, SettingsUpdate
 from .share import (
     AccessEntryResponse,
@@ -90,6 +91,8 @@ from .user import (
 )
 
 __all__ = [
+    "TelegramGuardConfigUpdate",
+    "TelegramGuardResponse",
     "ActivityResponse",
     "FileSearchParams",
     "FileSearchResponse",

@@ -13,6 +13,7 @@ DashboardBlock = Literal[
     "tasks",
     "activity_map",
     "system",
+    "telegram",
     "users",
 ]
 

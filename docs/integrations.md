@@ -22,8 +22,9 @@ Only the API session receives updates, for the events about deleted messages (fl
 | Channel title / description | 128 / 255 | request validation |
 | Channels and supergroups per account | 500 / 1000 with Premium (`CHANNELS_MAX*`) | Telegram `CHANNELS_TOO_MUCH` on storage create → `409 channels_limit` with `limit`; all channels and groups of the account count, not only storages, so we do not check in advance; the current number is `GET /api/account` `channels_used` (cached in Redis for `REDIS_CACHE_TTL`) |
 | "TCloud" chat folder | 100 chats / 200 with Premium (`FOLDER_PEERS_MAX*`); folder ids 2..255; folders per account 10 / 30 with Premium | extra channels do not go into the folder (a warning in the log); a new folder takes the first free id; the folder limit, flood and other sync errors are only logged (storages.md, "TCloud folder") |
-| Message deletion | 100 per request | in batches |
-| FloodWait | none | ≤ 60 s Telethon waits by itself; longer pauses all uploads (see background-tasks.md) |
+| Message deletion | 100 per request | in batches, each batch paced by the guard (`delete_per_minute`) |
+| Account-wide pacing | sends 20/min, deletes 30/min, edits 10/min, reads 300/min, 10 channels/day, 8 parallel downloads (root-configurable) | the Telegram guard in Redis, shared by every process (telegram-guard.md) |
+| FloodWait | none | Telethon never sleeps by itself (`flood_sleep_threshold=0`); the guard pauses the action class for every process (all writes when a send/delete wait ≥ 30 s), sleeps ≤ 60 s and retries, longer ones raise `flood_wait`; then half rate for a cool-down, a circuit breaker on long or frequent waits (telegram-guard.md) |
 
 - Videos are not re-encoded: Telegram does not recompress video uploaded through the API. Dimensions, duration and rotation come
   from ffprobe and go into `DocumentAttributeVideo`; without them the aspect ratio "drifts". The player works reliably
