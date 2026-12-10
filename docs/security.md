@@ -114,11 +114,14 @@ password is checked. The per-link cap is short on purpose: a stranger with the t
 a minute instead of locking the link (the old fixed per-link window), while guessing stays at about one try per minute
 per link plus the per-IP limits; passwords of new links need at least 8 characters.
 
-Public downloads, archive downloads and thumbnails hold one of `RATE_LIMIT_SHARE_LINK_STREAMS` (4) slots per link while they talk to Telegram
+Public downloads and archive downloads hold one of `RATE_LIMIT_SHARE_LINK_STREAMS` (4) slots per link while they talk to Telegram
 and stream (Redis zset `share_streams:{link}`, members refreshed every second and expiring after 5 s, so a dead process
 frees its slots): more at once answer `429 rate_limited` (`retry_after` 5). All public uploads count against the
 creator's Telegram send quota, also when the creator is root (`UploadService._send_rules(public=True)`), so an
-anonymous drop box cannot spend the account's send budget unchecked.
+anonymous drop box cannot spend the account's send budget unchecked. Thumbnails take no slot, like
+`/api/files/{id}/thumb` in the app: a listing shows dozens of them at once, so a slot each starved them and the full-size
+preview into `429`s; they are small, encrypted ones come from the DB, Telegram ones from the Redis cache or through the
+account-wide download lease of the Telegram guard, and `SHARE_IP` still limits each IP.
 
 Argon2 (sign-in, registration, password changes, share unlock) runs on its own bounded pool
 (`security/hashing._pool`, half the CPUs, at least 2 threads), so a flood of sign-ins from many `/64`s queues there
@@ -274,7 +277,7 @@ works until it expires or is revoked, so revoke links that should stop working.
   `409 upload_in_progress` without the path; it tells the uploader only that someone is uploading that very name right now.
 - Who may publish: only admins, root and users with `can_share` (set by an admin at approval or later) create or edit
   links (`403 share_not_allowed`); links made before the flag was taken away keep working until they are revoked.
-- Load on the single Telegram account: at most `SHARE_LINK_STREAMS` downloads/thumbnails/archive downloads per link at once, public
+- Load on the single Telegram account: at most `SHARE_LINK_STREAMS` downloads/archive downloads per link at once (thumbnails are bounded by `SHARE_IP` and the guard's download lease), public
   uploads always count against the send quota ("Rate limiting"). Public archives: one unfinished archive per link,
   `SHARE_ARCHIVE_IP` per IP, the usual `UPLOAD_ARCHIVE_MAX_*` caps and the creator's temp quota.
 - Public archives (flows/shares.md "Archives"): the task is the creator's and carries `share_id`; the public routes serve

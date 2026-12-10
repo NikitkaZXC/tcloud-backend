@@ -165,7 +165,7 @@ async def test_public_streams_are_capped_per_link(
     thumb = await anonymous.get(
         f"/public/shares/{link['token']}/files/{file['uuid']}/thumb"
     )
-    assert thumb.status_code == 429
+    assert thumb.status_code == 404 and code(thumb) == "thumbnail_not_found"
 
 
 async def test_public_uploads_count_against_the_send_quota_even_for_root(

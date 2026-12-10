@@ -710,3 +710,36 @@ async def test_garbage_unlock_cookies_are_rejected(world, cookie):
         public(link["token"]), headers={"cookie": cookie}
     )
     assert response.status_code == 401 and code(response) == "share_password_required"
+
+
+async def test_public_thumbnails_skip_stream_slots_like_in_the_app(world, monkeypatch):
+    photo = (
+        await upload(
+            world.owner,
+            path(world.storage, "docs/s.png"),
+            make_image("PNG"),
+            encrypt="true",
+        )
+    )["file"]
+    doc = (
+        await upload(
+            world.owner, path(world.storage, "docs/d.txt"), b"x", encrypt="true"
+        )
+    )["file"]
+    token = (await share(world.owner, path=path(world.storage, "docs")))["token"]
+    monkeypatch.setattr(settings.rate_limit, "SHARE_LINK_STREAMS", 0)
+    thumbs = await asyncio.gather(
+        *(
+            world.anonymous.get(public(token, f"/files/{photo['uuid']}/thumb"))
+            for _ in range(8)
+        )
+    )
+    own = await world.owner.get(f"/files/{photo['uuid']}/thumb")
+    assert all(thumb.status_code == 200 for thumb in thumbs)
+    assert all(thumb.content == own.content for thumb in thumbs)
+    missing = await world.anonymous.get(public(token, f"/files/{doc['uuid']}/thumb"))
+    assert missing.status_code == 404 and code(missing) == "thumbnail_not_found"
+    download = await world.anonymous.get(
+        public(token, f"/files/{photo['uuid']}/download")
+    )
+    assert download.status_code == 429 and code(download) == "rate_limited"

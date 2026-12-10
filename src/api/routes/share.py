@@ -335,11 +335,8 @@ async def get_public_thumbnail(
     if_none_match: str | None = Header(None, alias="if-none-match"),
     share: Share = Depends(get_share),
     share_service: ShareService = Depends(get_service_share),
-    runtime: AppRuntime = Depends(get_runtime),
 ) -> Response:
-    member = await stream_slot(runtime, share)
-    async with runtime.store.slot("share_streams", share.link.id, member):
-        tag, data = await share_service.thumbnail(share, file_id, if_none_match)
+    tag, data = await share_service.thumbnail(share, file_id, if_none_match)
     headers = {
         "ETag": tag,
         "Cache-Control": PUBLIC_CACHE,
