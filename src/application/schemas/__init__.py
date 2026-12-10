@@ -8,6 +8,7 @@ from .auth import (
 from .file import (
     ActivityDayServiceRead,
     ActivityServiceRead,
+    FileDeleteServiceRead,
     FileSearchServiceCreate,
     FileSearchServiceRead,
     FileServiceRead,
@@ -110,6 +111,7 @@ __all__ = [
     "FoundFolderServiceRead",
     "MimeCountServiceRead",
     "PreviewsClearServiceRead",
+    "FileDeleteServiceRead",
     "AuthServiceRead",
     "AuthorizationServiceRead",
     "LoginServiceRead",

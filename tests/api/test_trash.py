@@ -63,7 +63,7 @@ async def rows(model, *conditions) -> int:
 
 async def test_delete_moves_file_to_trash(client, telegram, storage):
     file = await stored(client, storage, "a/doc.pdf")
-    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 204
+    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 200
     assert len(telegram.messages()) == 1
     assert (await client.get(f"/files/{file['uuid']}")).status_code == 404
     assert (await listing(client, path(storage, "a")))["files"] == []
@@ -126,11 +126,29 @@ async def test_folder_delete_is_one_entry(client, telegram, storage):
     assert sorted(file["name"] for file in day["files"]) == ["b.pdf", "c.pdf"]
 
 
+async def test_undo_selection_by_returned_trash_ids(client, storage):
+    one = await stored(client, storage, "one.pdf")
+    await stored(client, storage, "dir/two.pdf")
+    ids = [
+        (await client.delete(f"/files/{one['uuid']}")).json()["trash_id"],
+        (await client.delete("/folders", params={"path": path(storage, "dir")})).json()[
+            "trash_id"
+        ],
+    ]
+    assert all(ids) and (await listing(client, path(storage)))["items"] == []
+    for trash_id in ids:
+        response = await client.post(f"/trash/{trash_id}/restore")
+        assert response.status_code == 200
+    root = await listing(client, path(storage))
+    assert root["total_files"] == 2 and len(root["folders"]) == 1
+
+
 async def test_trash_off_deletes_now(client, telegram, storage):
     await set_trash(client, enabled=False)
     file = await stored(client, storage, "doc.pdf")
     await stored(client, storage, "dir/x.pdf")
-    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 204
+    response = await client.delete(f"/files/{file['uuid']}")
+    assert response.status_code == 200 and response.json() == {"trash_id": None}
     response = await client.delete("/folders", params={"path": path(storage, "dir")})
     assert response.json()["trash_id"] is None
     assert telegram.messages() == [] and (await trash(client))["total"] == 0
@@ -154,14 +172,15 @@ async def test_owner_setting_applies_to_grantee(world, telegram):
     await set_trash(world.owner, enabled=False)
     await set_trash(world.reader, enabled=True)
     response = await world.reader.delete(f"/files/{world.files['top.txt']}")
-    assert response.status_code == 204
+    assert response.status_code == 200 and response.json() == {"trash_id": None}
     assert (await trash(world.owner))["total"] == 0
     assert len(telegram.messages()) == 3
     await set_trash(world.owner, enabled=True, retention_days=1)
     await set_trash(world.reader, enabled=False)
     response = await world.reader.delete(f"/files/{world.files['docs/a.txt']}")
-    assert response.status_code == 204 and len(telegram.messages()) == 3
+    assert response.status_code == 200 and len(telegram.messages()) == 3
     entry = (await trash(world.owner))["items"][0]
+    assert response.json() == {"trash_id": entry["id"]}
     assert entry["deleted_by"] == "reader"
     kept = datetime.fromisoformat(entry["purge_at"]) - datetime.now(UTC)
     assert timedelta(hours=23) < kept < timedelta(days=1, minutes=1)

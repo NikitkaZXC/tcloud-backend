@@ -148,7 +148,7 @@ async def test_delete_removes_every_part(
     client, telegram, storage, small_parts, no_trash
 ):
     file = (await stored(client, storage, "a/big.bin", PLAIN, encrypt="false"))["file"]
-    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 204
+    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 200
     assert telegram.messages() == []
     other = (await stored(client, storage, "b/big.bin", PLAIN, encrypt="false"))["file"]
     response = await client.delete("/folders", params={"path": path(storage, "b")})

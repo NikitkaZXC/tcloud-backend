@@ -285,7 +285,7 @@ sequenceDiagram
 
   `replace` keeps the file UUID but changes `message_id`, so the `ETag` changes too; the browser keeps the preview in its cache
   for a day, to see a replacement sooner add `?v={updated_at}` from the metadata to the URL (the server ignores the parameter).
-- `DELETE /api/files/{uuid}`: with the trash on, moves the file to the trash (trash.md); with it off, the Telegram message and the DB row.
+- `DELETE /api/files/{uuid}`: with the trash on, moves the file to the trash (trash.md); with it off, the Telegram message and the DB row. `200 {"trash_id": uuid | null}` (`null` when the trash is off), the id undoes the delete via `POST /api/trash/{trash_id}/restore`.
 - A message deleted by hand in Telegram drops the row too, see "Manual deletions in Telegram" below.
 - For a compressed photo (`send_as=media`) `size`, `width`, `height` are those of what Telegram stores; `sha256` is always of the original.
 

@@ -13,6 +13,7 @@ from src.api.dependencies import (
 )
 from src.api.schemas import (
     ActivityResponse,
+    FileDeleteResponse,
     FileResponse,
     FileSearchParams,
     FileSearchResponse,
@@ -267,11 +268,11 @@ async def clear_previews(
     path="/{file_id}",
     name="files:delete",
     summary="Delete the file (to the trash when it is on)",
-    status_code=status.HTTP_204_NO_CONTENT,
+    status_code=status.HTTP_200_OK,
 )
 async def delete_file(
     file_id: UUID,
     actor: Actor = Depends(get_actor),
     file_service: FileService = Depends(get_service_file),
-) -> None:
-    await file_service.delete(actor, file_id)
+) -> FileDeleteResponse:
+    return await file_service.delete(actor, file_id)

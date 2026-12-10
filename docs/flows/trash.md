@@ -27,7 +27,10 @@ exactly as before.
 - A `replace` upload whose target was moved to the trash while the upload ran still wins: the pipeline writes the new
   version into the same row with `trash_id = NULL` (the file is live again), and that trash entry is left without the file
   (shown as `lost`, delete it forever).
-- `DELETE /api/folders` answers `{path, deleted_files, trash_id}`; `trash_id` is `null` when the trash was off.
+- Undo: `DELETE /api/files/{id}` answers `200 {"trash_id": "…"}` and `DELETE /api/folders` answers
+  `{path, deleted_files, trash_id}`; `trash_id` is `null` when the trash was off (nothing to undo). There is no bulk delete
+  endpoint: a multi-select delete is one `DELETE` per item, so the client collects the returned `trash_id`s and undoes
+  with `POST /api/trash/{trash_id}/restore` for each.
 
 ## Invisible everywhere
 

@@ -21,6 +21,7 @@ from src.application.schemas import (
     ActivityDayServiceRead,
     ActivityServiceRead,
     Actor,
+    FileDeleteServiceRead,
     FileSearchServiceCreate,
     FileSearchServiceRead,
     FileServiceRead,
@@ -317,10 +318,11 @@ class FileService:
             )
         ]
 
-    async def delete(self, actor: Actor, file_id: UUID) -> None:
+    async def delete(self, actor: Actor, file_id: UUID) -> FileDeleteServiceRead:
         file, chat_id = await self.get_db(actor, file_id, Permission.DELETE)
-        if await move_file(self._session, actor, file):
-            return
+        trash_id = await move_file(self._session, actor, file)
+        if trash_id:
+            return FileDeleteServiceRead(trash_id=trash_id)
         parts = (await self._repo.get_parts([file.id])).get(file.id, [])
         messages = [message_id for message_id, _, _ in layout(file, parts)]
         async with self._runtime.store.active(file.storage_id, "write"):
@@ -329,6 +331,7 @@ class FileService:
         await self._repo.delete_by_ids([file_id])
         await self._session.commit()
         logger.info("File {} deleted", file_id)
+        return FileDeleteServiceRead(trash_id=None)
 
     async def open_download(
         self, actor: Actor, file_id: UUID, if_none_match: str | None = None

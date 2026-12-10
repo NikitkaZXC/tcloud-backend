@@ -9,6 +9,7 @@ from .auth import (
 )
 from .file import (
     ActivityResponse,
+    FileDeleteResponse,
     FileResponse,
     FileSearchParams,
     FileSearchResponse,
@@ -111,6 +112,7 @@ __all__ = [
     "BatchResponse",
     "CodeSignIn",
     "CodeStart",
+    "FileDeleteResponse",
     "FileResponse",
     "FolderCreate",
     "FolderDeleteResponse",

@@ -62,7 +62,7 @@ async def test_old_message_deleted_after_replace_keeps_file(client, telegram, st
 
 async def test_deleted_by_api_then_event_is_harmless(client, telegram, storage):
     file = await stored(client, storage, "a.pdf")
-    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 204
+    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 200
     await telegram.on_deleted(
         file["telegram"]["chat_id"], [file["telegram"]["message_id"]]
     )

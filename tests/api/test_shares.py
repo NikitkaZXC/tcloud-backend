@@ -375,7 +375,7 @@ async def test_deleting_the_target_deletes_its_links(world):
         "/folders", params={"path": path(world.storage, "docs")}
     )
     assert response.status_code == 200
-    assert (await owner.delete(f"/files/{world.files['top.txt']}")).status_code == 204
+    assert (await owner.delete(f"/files/{world.files['top.txt']}")).status_code == 200
     listed = (await owner.get(f"/storages/{world.storage['id']}/shares")).json()
     assert [item["id"] for item in listed] == [kept["id"]]
     for token in (folder_link["token"], file_link["token"]):

@@ -108,6 +108,10 @@ class FileSearchServiceRead(BaseModel):
     folders: list[FoundFolderServiceRead]
 
 
+class FileDeleteServiceRead(BaseModel):
+    trash_id: UUID | None
+
+
 class PreviewsClearServiceRead(BaseModel):
     cleared: int
     bytes: int

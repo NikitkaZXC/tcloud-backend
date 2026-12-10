@@ -63,10 +63,10 @@ async def trash_policy(
     return SettingsServiceRead.from_stored(user.settings if user else {})[0].trash
 
 
-async def move_file(session: AsyncSession, actor: Actor, file: FileDB) -> bool:
+async def move_file(session: AsyncSession, actor: Actor, file: FileDB) -> UUID | None:
     policy = await trash_policy(session, file.storage_id)
     if not policy.enabled:
-        return False
+        return None
     repo = TrashRepository(session)
     entry = await repo.create(
         storage_id=file.storage_id,
@@ -81,7 +81,7 @@ async def move_file(session: AsyncSession, actor: Actor, file: FileDB) -> bool:
         raise StoredFileNotFoundError("file not found")
     await session.commit()
     logger.info("File {} moved to trash {}", file.id, entry.id)
-    return True
+    return entry.id
 
 
 async def move_folder(

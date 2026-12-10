@@ -639,7 +639,7 @@ async def test_activity_shows_reads_and_writes(
     assert (await client.get(f"/files/{file['uuid']}/download")).status_code == 200
     assert (await flags())[storage["id"]] == (True, False)
     await calm()
-    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 204
+    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 200
     assert (await flags())[storage["id"]] == (False, True)
     stranger = await make_user("stranger")
     assert (await stranger.get("/storages/activity")).json() == []

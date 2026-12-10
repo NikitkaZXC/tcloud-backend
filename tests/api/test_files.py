@@ -139,7 +139,7 @@ async def test_compressed_photo_size_matches_the_downloaded_bytes(
 
 
 async def test_delete_file(client, telegram, photo, no_trash):
-    assert (await client.delete(f"/files/{photo['uuid']}")).status_code == 204
+    assert (await client.delete(f"/files/{photo['uuid']}")).status_code == 200
     assert telegram.messages() == []
     assert (await client.get(f"/files/{photo['uuid']}")).status_code == 404
     assert (await client.delete(f"/files/{photo['uuid']}")).status_code == 404
@@ -423,7 +423,7 @@ async def test_deleting_through_tcloud_drops_cached_media(
     runtime = main.app.state.runtime
     key = (file["telegram"]["chat_id"], file["telegram"]["message_id"])
     assert runtime.media.get(*key)
-    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 204
+    assert (await client.delete(f"/files/{file['uuid']}")).status_code == 200
     assert runtime.media.get(*key) is None and len(calls) == 1
 
 
