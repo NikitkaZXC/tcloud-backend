@@ -133,7 +133,7 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
     "file_max_kb": 8192
   },
   "trash": {"enabled": true, "retention_days": 30},
-  "webdav": {"max_uploads": 4}
+  "webdav": {"enabled": true, "max_uploads": 4}
 }
 ```
 
@@ -210,6 +210,7 @@ root's. A user who owns no storage stores them without effect.
 
 | Key | Values | Default | What |
 |---|---|---|---|
+| `enabled` | `true`, `false` | `true` | **applies to everyone**: `false` switches WebDAV drives off for the whole system: every `/dav` request answers a plain `404`, `/api/webdav/*` answers `404 webdav_disabled`, passwords are kept and work again once switched back on (flows/webdav.md "Switch"). Read on every request. Everyone sees the effective value in `GET /api/account` → `webdav_enabled` |
 | `max_uploads` | integer `1`…`64` | `4` | WebDAV upload bodies one user may stream at once; more answer `503 dav_busy` with `Retry-After: 10` (flows/webdav.md "Uploads"). Read from root's settings on every `PUT` |
 
 ## Errors

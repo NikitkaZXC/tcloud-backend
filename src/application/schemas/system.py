@@ -16,6 +16,7 @@ class AccountServiceRead(BaseModel):
     channels_limit: int | None
     previews_enabled: bool
     antivirus_enabled: bool
+    webdav_enabled: bool
 
 
 class HealthDetailServiceRead(BaseModel):

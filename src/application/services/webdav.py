@@ -19,6 +19,7 @@ from src.application.exception import (
     WebdavAuthError,
     WebdavBusyError,
     WebdavConflictError,
+    WebdavDisabledError,
     WebdavExistsError,
     WebdavLockedError,
     WebdavPendingError,
@@ -192,6 +193,10 @@ class WebdavService:
         self._users = UserRepository(session)
         self._files = FileRepository(session)
         self._folders = FolderRepository(session)
+
+    async def check_enabled(self) -> None:
+        if not (await root_settings(self._session)).webdav.enabled:
+            raise WebdavDisabledError("WebDAV drives are switched off by root")
 
     async def drives(self, actor: Actor) -> list[DriveServiceRead]:
         storages = [

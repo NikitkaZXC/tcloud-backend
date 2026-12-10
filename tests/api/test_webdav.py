@@ -453,3 +453,38 @@ async def test_put_counts_against_daily_upload_volume(client, storage, dav, make
     over = await put(dav, url, auth, "b.bin", b"x" * 8)
     assert over.status_code == 429, over.text
     await settle(main.app.state.runtime.store)
+
+
+async def test_root_switch_turns_drives_off_for_everyone(
+    client, storage, root_drive, dav, make_user
+):
+    url, auth = root_drive
+    user = await make_user("viewer")
+    assert (await user.get("/account")).json()["webdav_enabled"] is True
+    own = await user.patch("/account/settings", json={"webdav": {"enabled": False}})
+    assert own.status_code == 200
+    assert (await client.get("/account")).json()["webdav_enabled"] is True
+    off = await client.patch("/account/settings", json={"webdav": {"enabled": False}})
+    assert off.status_code == 200, off.text
+    assert (await user.get("/account")).json()["webdav_enabled"] is False
+    assert (await client.get("/account")).json()["webdav_enabled"] is False
+    for method in ("OPTIONS", "GET", "HEAD", "PUT", "PROPFIND", "MKCOL", "DELETE"):
+        for target in (url, url + "a.txt", "/dav/"):
+            response = await dav.request(method, target, auth=auth)
+            assert response.status_code == 404, (method, target)
+            assert "DAV" not in response.headers
+            assert "WWW-Authenticate" not in response.headers
+    for response in (
+        await client.get("/webdav/drives"),
+        await client.get(f"/webdav/drives/{storage['id']}/password"),
+        await client.post(f"/webdav/drives/{storage['id']}/password"),
+    ):
+        assert response.status_code == 404
+        assert response.json()["error"]["code"] == "webdav_disabled"
+    on = await client.patch("/account/settings", json={"webdav": {"enabled": True}})
+    assert on.status_code == 200
+    assert (await user.get("/account")).json()["webdav_enabled"] is True
+    assert (await dav.options(url)).headers["DAV"] == "1, 2"
+    assert url in await listing(dav, url, auth, depth="0")
+    password = await client.get(f"/webdav/drives/{storage['id']}/password")
+    assert password.json()["password"] == auth[1]

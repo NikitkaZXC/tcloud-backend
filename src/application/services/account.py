@@ -34,7 +34,8 @@ class AccountService:
         return used
 
     async def get_account(self) -> AccountServiceRead:
-        uploads = (await root_settings(self._session)).uploads
+        stored = await root_settings(self._session)
+        uploads = stored.uploads
         if not self._runtime.telegram.authorized:
             return AccountServiceRead(
                 telegram_connected=False,
@@ -44,6 +45,7 @@ class AccountService:
                 channels_limit=None,
                 previews_enabled=uploads.previews,
                 antivirus_enabled=uploads.antivirus,
+                webdav_enabled=stored.webdav.enabled,
             )
         premium = await self.is_premium()
         return AccountServiceRead(
@@ -54,6 +56,7 @@ class AccountService:
             channels_limit=CHANNELS_MAX_PREMIUM if premium else CHANNELS_MAX,
             previews_enabled=uploads.previews,
             antivirus_enabled=uploads.antivirus,
+            webdav_enabled=stored.webdav.enabled,
         )
 
     @staticmethod

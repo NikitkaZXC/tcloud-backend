@@ -107,6 +107,7 @@ class TrashSettingsServiceRead(SettingsGroup):
 
 
 class WebdavSettingsServiceRead(SettingsGroup):
+    enabled: bool = True
     max_uploads: int = Field(default=4, ge=1, le=64)
 
 

@@ -120,6 +120,7 @@ STATUS_BY_CODE = {
     "dav_busy": status.HTTP_503_SERVICE_UNAVAILABLE,
     "dav_pending": status.HTTP_503_SERVICE_UNAVAILABLE,
     "dav_other_drive": status.HTTP_502_BAD_GATEWAY,
+    "webdav_disabled": status.HTTP_404_NOT_FOUND,
 }
 
 

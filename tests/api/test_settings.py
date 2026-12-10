@@ -53,7 +53,7 @@ DEFAULTS = {
         "file_max_kb": 8192,
     },
     "trash": {"enabled": True, "retention_days": 30},
-    "webdav": {"max_uploads": 4},
+    "webdav": {"enabled": True, "max_uploads": 4},
 }
 
 

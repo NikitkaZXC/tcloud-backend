@@ -5,6 +5,20 @@ macOS Finder, Windows Explorer, davfs2, rclone and other WebDAV clients and read
 web rights. Code: `src/api/routes/webdav.py` (protocol, XML, auth), `src/application/services/webdav.py`
 (`WebdavService`), `src/application/services/drive.py` (drive names and passwords), migration `0021`.
 
+## Switch
+
+Root's setting `webdav.enabled` (default `true`, flows/settings.md) turns drives on or off for the whole system. It is
+read from root's settings on every request (router dependencies `dav_enabled` and `webdav_enabled` in
+`routes/webdav.py`, `WebdavService.check_enabled`), so a change takes effect at once. Off:
+
+- every request under `/dav` (all methods, `OPTIONS` too, with or without valid credentials) answers the plain
+  `404` of an unknown route (`http_error`), with no `DAV`, `Allow` or `WWW-Authenticate` headers;
+- `/api/webdav/drives` and both password routes answer `404 webdav_disabled`;
+- `GET /api/account` → `webdav_enabled: false` for every user, so the web UI hides drives.
+
+Nothing is deleted: `storages.dav_name` and `webdav_credentials` stay, new storages and grants still get passwords, and
+switching back on restores every drive with the same passwords.
+
 ## Why our own implementation
 
 Owner decision: read and write from the start, served by the API process, no compiled packages.
@@ -65,7 +79,9 @@ the same password into `401` on the next request. A grant given back later reviv
 
 ```mermaid
 flowchart TD
-    req["request to /dav/{name}/{path}"] --> opt{"OPTIONS?"}
+    req["request to /dav/{name}/{path}"] --> on{"root's webdav.enabled?"}
+    on -->|no| off["404 (plain, no DAV headers)"]
+    on -->|yes| opt{"OPTIONS?"}
     opt -->|yes| dav["200 DAV: 1, 2 (no auth)"]
     opt -->|no| tls{"JWT_SECURE and APP_WEBDAV_REQUIRE_HTTPS<br/>and scheme != https?"}
     tls -->|yes| f403["403 forbidden"]
@@ -187,6 +203,8 @@ All under `/api/webdav`, signed in (cookie or `X-API-Key`), `API_USER` limit; pa
 | `GET /api/webdav/drives` | `200` list of `{storage_id, title, name, url, login, has_password}` for every storage the user can see (`url` is the path `/dav/<name>/`, prefix it with the site origin) |
 | `GET /api/webdav/drives/{storage_id}/password` | `200 {storage_id, login, password}`; creates the password on first call; `403` for a storage the user cannot see |
 | `POST /api/webdav/drives/{storage_id}/password` | `200 {storage_id, login, password}` with a new password; the old one stops working |
+
+With root's `webdav.enabled` off every route answers `404 webdav_disabled` (section "Switch").
 
 Responses carry `Cache-Control: no-store` (security headers middleware).
 

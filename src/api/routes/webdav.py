@@ -13,7 +13,7 @@ from urllib.parse import quote, unquote, urlsplit
 from uuid import UUID
 from xml.etree import ElementTree as ET
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from loguru import logger
 
@@ -33,6 +33,7 @@ from src.application.exception import (
     StoredFileNotFoundError,
     WebdavAuthError,
     WebdavBadRequestError,
+    WebdavDisabledError,
     WebdavOtherDriveError,
     WebdavPendingError,
 )
@@ -78,8 +79,26 @@ PROBES = {"GET", "HEAD", "PROPFIND", "PROPPATCH"}
 
 ET.register_namespace("D", DAV)
 
-router = APIRouter(prefix="/webdav", tags=["WebDAV"])
-dav_router = APIRouter(prefix=DAV_PREFIX, include_in_schema=False)
+
+async def webdav_enabled(
+    service: WebdavService = Depends(get_service_webdav),
+) -> None:
+    await service.check_enabled()
+
+
+async def dav_enabled(service: WebdavService = Depends(get_service_webdav)) -> None:
+    try:
+        await service.check_enabled()
+    except WebdavDisabledError as error:
+        raise HTTPException(status.HTTP_404_NOT_FOUND) from error
+
+
+router = APIRouter(
+    prefix="/webdav", tags=["WebDAV"], dependencies=[Depends(webdav_enabled)]
+)
+dav_router = APIRouter(
+    prefix=DAV_PREFIX, include_in_schema=False, dependencies=[Depends(dav_enabled)]
+)
 
 
 def tag(name: str) -> str:
