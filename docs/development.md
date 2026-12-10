@@ -19,7 +19,7 @@ make check          # pip-audit + migration checks
 uv run alembic revision --autogenerate -m "msg"
 ```
 
-CI (`.github/workflows/ci.yml`, on push to `main` and on pull requests; `concurrency` cancels the previous run of the same branch): `lint` (black/isort `--check`), `test` (the whole `pytest` with Postgres, Redis, RabbitMQ and ffmpeg), `audit` (pip-audit).
+CI (`.github/workflows/ci.yml`, on push to `main` and on pull requests; `concurrency` cancels the previous run of the same branch): `lint` (black/isort `--check`), `test` (the whole `pytest` with Postgres, Redis, RabbitMQ and ffmpeg; pinned to `ubuntu-24.04` because the `ubuntu-26.04` image behind `ubuntu-latest` ships no Ubuntu archive in its apt sources, so `apt-get install ffmpeg` fails), `audit` (pip-audit).
 
 Releases are cut by release-please (`.github/workflows/release-please.yml`, on push to `main`; config
 `release-please-config.json`, current version in `.release-please-manifest.json`). It reads the Conventional Commit messages since
