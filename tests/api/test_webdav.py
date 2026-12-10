@@ -388,3 +388,46 @@ async def test_upload_concurrency_limit(client, root_drive, dav):
     assert busy.status_code == 503 and busy.headers["Retry-After"] == "10"
     await store.drop_slot("dav_uploads", me["id"], member)
     assert (await put(dav, url, auth, "busy.txt", b"busy")).status_code == 201
+
+
+async def test_delete_goes_to_trash_and_trashed_files_stay_hidden(
+    client, storage, root_drive, dav
+):
+    url, auth = root_drive
+    assert (await dav.request("MKCOL", url + "box", auth=auth)).status_code == 201
+    for name in ("box/gone.bin", "box/kept.bin"):
+        assert (await put(dav, url, auth, name, b"data")).status_code == 201
+    await settle(main.app.state.runtime.store)
+    assert (await dav.delete(url + "box/gone.bin", auth=auth)).status_code == 204
+    assert set(await listing(dav, url, auth, "box/")) == {
+        url + "box/",
+        url + "box/kept.bin",
+    }
+    entries = (await client.get("/trash")).json()["items"]
+    assert [item["path"] for item in entries] == [
+        f"tcloud/{storage['id']}/box/gone.bin"
+    ]
+    moved = await dav.request(
+        "MOVE", url + "box", auth=auth, headers={"Destination": url + "crate"}
+    )
+    assert moved.status_code == 201, moved.text
+    assert url + "crate/kept.bin" in await listing(dav, url, auth, "crate/")
+    restored = await client.post(f"/trash/{entries[0]['id']}/restore")
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["path"].endswith("/box/gone.bin")
+    assert url + "crate/gone.bin" not in await listing(dav, url, auth, "crate/")
+    assert url + "box/gone.bin" in await listing(dav, url, auth, "box/")
+
+
+async def test_put_counts_against_daily_upload_volume(client, storage, dav, make_user):
+    await client.patch(
+        "/telegram/guard/config", json={"daily_upload_gb": 10 / 1024**3 + 1e-12}
+    )
+    user = await make_user(
+        "davuser", "user", {"path": f"tcloud/{storage['id']}", "can_upload": True}
+    )
+    url, auth = await drive_of(user, storage["id"], "davuser")
+    assert (await put(dav, url, auth, "a.bin", b"x" * 8)).status_code == 201
+    over = await put(dav, url, auth, "b.bin", b"x" * 8)
+    assert over.status_code == 429, over.text
+    await settle(main.app.state.runtime.store)

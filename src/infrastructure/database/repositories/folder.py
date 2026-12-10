@@ -108,15 +108,19 @@ class FolderRepository:
         await self._session.execute(statement)
 
     async def move_tree(self, storage_id: UUID, old: str, new: str) -> None:
-        for model, column in (
-            (FolderDB, FolderDB.path),
-            (FileDB, FileDB.folder_path),
-            (FolderGrantDB, FolderGrantDB.path),
-            (GrantInvitationDB, GrantInvitationDB.path),
+        for model, column, live in (
+            (FolderDB, FolderDB.path, FolderDB.trash_id.is_(None)),
+            (FileDB, FileDB.folder_path, FileDB.trash_id.is_(None)),
+            (FolderGrantDB, FolderGrantDB.path, True),
+            (GrantInvitationDB, GrantInvitationDB.path, True),
         ):
             await self._session.execute(
                 update(model)
-                .where(model.storage_id == storage_id, folder_and_below(column, old))
+                .where(
+                    model.storage_id == storage_id,
+                    folder_and_below(column, old),
+                    live,
+                )
                 .values({column.key: literal(new) + func.substr(column, len(old) + 1)})
                 .execution_options(synchronize_session=False)
             )

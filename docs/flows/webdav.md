@@ -88,8 +88,8 @@ flowchart TD
 | `GET` / `HEAD` | files stream from Telegram with `Range`/`If-Range`/`If-None-Match` through the same code as the API download; `HEAD` and folders never touch Telegram |
 | `PUT` | see below; `201` new, `204` overwritten |
 | `MKCOL` | creates a folder; parent must exist (`409`), existing name `405`, a body `415` |
-| `DELETE` | file or folder through `FileService.delete` / `FolderService.delete` (the same rights, Telegram deletes and, once trash exists, the same trash behaviour); the drive root `405`; a file still uploading `409` |
-| `MOVE` | rename or move a file or folder inside one drive; `Destination` on another drive `502`; `Overwrite: F` onto an existing target `412`, otherwise the target is deleted first; into itself or while uploads run below the source or at the target `409`; needs delete rights where it leaves and upload rights where it lands. Only the DB changes: files keep their Telegram messages; a folder move rewrites `folders.path`, `files.folder_path`, `folder_grants.path` and `grant_invitations.path` below it (grants follow the folder; share links point to folder/file ids and follow too) |
+| `DELETE` | file or folder through `FileService.delete` / `FolderService.delete` (the same rights; with the storage owner's trash on the file or folder goes to the trash, flows/trash.md, otherwise Telegram deletes); trashed files and folders never show up in listings; the drive root `405`; a file still uploading `409` |
+| `MOVE` | rename or move a file or folder inside one drive; `Destination` on another drive `502`; `Overwrite: F` onto an existing target `412`, otherwise the target is deleted first; into itself or while uploads run below the source or at the target `409`; needs delete rights where it leaves and upload rights where it lands. Only the DB changes: files keep their Telegram messages; a folder move rewrites `folders.path`, `files.folder_path` (trashed rows below keep their old path, so a restore puts them back where they were), `folder_grants.path` and `grant_invitations.path` below it (grants follow the folder; share links point to folder/file ids and follow too) |
 | `COPY` | `501 Not Implemented`: a copy would be a new Telegram upload; copy by downloading and uploading in the client |
 | `LOCK` / `UNLOCK` | see below |
 | `PROPPATCH` | accepted and ignored: every property answers `200` (Windows and Finder set timestamps; we keep none) |
@@ -129,7 +129,7 @@ sequenceDiagram
 
 - The body streams to the shared tmp volume through `UploadService.upload`: the same disk reservation, per-user temp
   quota (`507`), root's `uploads.max_file_size` (`413`), encryption by the user's settings, the Telegram send quota
-  (`429`), antivirus and the big-file split into parts. Files go as documents (`send_as=file`) so they come back byte for
+  (`429 send_quota_exceeded`) and the daily upload volume (`429 daily_upload_limit`, telegram-guard.md), antivirus and the big-file split into parts. Files go as documents (`send_as=file`) so they come back byte for
   byte. Existing name → `on_conflict=replace` (needs delete rights), new name → `error`. Changes the parallel branches
   make inside `UploadService` and the Telegram wrapper apply here automatically.
 - Length: `Content-Length`, or `X-Expected-Entity-Length` (macOS Finder sends chunked bodies with this header and no

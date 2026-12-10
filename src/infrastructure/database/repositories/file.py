@@ -278,7 +278,11 @@ class FileRepository:
     async def get_in_folder(self, storage_id: UUID, folder: str) -> list[FileDB]:
         statement = (
             select(FileDB)
-            .where(FileDB.storage_id == storage_id, FileDB.folder_path == folder)
+            .where(
+                FileDB.storage_id == storage_id,
+                FileDB.folder_path == folder,
+                FileDB.trash_id.is_(None),
+            )
             .order_by(FileDB.name)
         )
         return list((await self._session.scalars(statement)).all())
