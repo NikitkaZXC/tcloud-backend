@@ -47,7 +47,7 @@ Per paced class Redis keeps `next:{class}` (the earliest time of the next call).
 - **Interactive callers** (the default) reserve the next slot: `at = max(next, now)`, `next = at + interval`, then sleep
   until `at`. Reservations are first come, first served, so waiting callers queue fairly across all processes.
 - **Background callers** (code inside `with background():` — preview backfill, deletion sync after a manual delete in
-  Telegram; torrents and purge are expected to wrap themselves too) never reserve: they take a slot only when it is free now
+  Telegram, torrent downloads and their child uploads; purge is expected to wrap itself too) never reserve: they take a slot only when it is free now
   and also respect `next_bg:{class}`, which they push `background_slowdown` intervals ahead. As long as interactive callers have
   reserved slots, `next` stays in the future and background work waits (polling every 250 ms). Background work is therefore at
   most `1 / background_slowdown` of the rate and always yields.

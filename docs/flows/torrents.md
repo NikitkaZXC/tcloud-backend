@@ -32,7 +32,7 @@ sequenceDiagram
     end
     C->>A: GET /api/uploads/torrents/{id} (file list)
     C->>A: POST /api/uploads/torrents/{id}/start {path, files?}
-    A->>A: upload right, limits, disk check, send quota (files)
+    A->>A: upload right, limits, disk check, send quota (parts), daily volume
     A->>R: one child task per file (batch_id = torrent id, waiting torrent, path lock)
     A->>R: disk:reserved + disk:usage for the torrent, queue uploads.download
     W->>T: addTorrent(select-file, seed-time 0)
@@ -120,6 +120,7 @@ just skips that file.
 | `task_not_found` | 404 | unknown or another user's torrent |
 | `insufficient_storage` / `temp_quota_exceeded` | 507 | the chosen files do not fit the disk budget / the user's temp quota |
 | `send_quota_exceeded` | 429 | the user's Telegram send quota (see below) |
+| `daily_upload_limit` | 429 | the chosen files exceed the user's daily upload volume (see below) |
 | `telegram_unauthorized` | 503 | the upload Telegram session is not logged in |
 
 Task errors (`task.error.code`): `torrent_metadata_timeout` (no metadata in `torrents.metadata_minutes`),
@@ -156,9 +157,13 @@ torrents volume must be on the same filesystem as `tmp` (Docker's default), beca
 
 **Telegram load**: children go through the same queues as every upload (`uploads.prepare`, then the single
 `worker-telegram` with `TELEGRAM_CONCURRENCY` and the shared FloodWait pause), so a big torrent queues behind and
-interleaves with other uploads by priority. Per-user send quota: a torrent start counts as **one** send in the
-per-minute window and as **one per file** in the daily window (`RATE_LIMIT_TELEGRAM_SEND_DAY_USER`); a start whose
-files do not fit the daily window is refused with `429 send_quota_exceeded`.
+interleaves with other uploads by priority. Every stage of a torrent and its children runs under `with background():`
+(telegram-guard.md): it only takes free Telegram slots at `rate / background_slowdown` and stops with the circuit breaker.
+Per-user send quota: a torrent start counts as **one** send in the per-minute window and as the Telegram messages of
+every chosen file (`quota.send_parts`, parts of big files included) in the daily window
+(`RATE_LIMIT_TELEGRAM_SEND_DAY_USER`); a start whose files do not fit is refused with `429 send_quota_exceeded`. The
+total size of the chosen files counts against the daily upload volume (`daily_upload_gb`, users only): checked before
+the start (`429 daily_upload_limit`) and recorded once the children are queued.
 
 ## Untrusted names
 

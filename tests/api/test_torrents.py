@@ -267,3 +267,70 @@ async def test_daily_send_quota_counts_files(client, storage, make_user, monkeyp
     assert (await wait_task(user, three["task"]["id"]))["status"] == "done"
     for child in await children(user, three["task"]["id"]):
         await wait_task(user, child["id"])
+
+
+async def sent(user, scope: str) -> int:
+    import main
+
+    count, _ = await main.app.state.runtime.rate_limits.hit(
+        f"{scope}:user:{user.user_id}", 10_000, 86400, False
+    )
+    return count - 1
+
+
+async def test_send_quota_one_per_start_minute_parts_per_day(storage, make_user):
+    user = await make_user("counted", "admin")
+    added = await add_file(
+        user, make_torrent("q", [(["a"], 1), (["b"], 1), (["c"], 1)])
+    )
+    await start(user, added["task"]["id"], path(storage, "q"))
+    assert await sent(user, "telegram_send_minute") == 1
+    assert await sent(user, "telegram_send_day") == 3
+    assert (await wait_task(user, added["task"]["id"]))["status"] == "done"
+    for child in await children(user, added["task"]["id"]):
+        await wait_task(user, child["id"])
+
+
+async def test_daily_upload_volume_counts_torrent_files(client, storage, make_user):
+    import main
+
+    await client.patch(
+        "/telegram/guard/config", json={"daily_upload_gb": 60 / 1024**3 + 1e-12}
+    )
+    user = await make_user(
+        "volume", "user", {"path": path(storage, "v"), "can_upload": True}
+    )
+    added = await add_file(user, make_torrent("v", [(["a"], 50), (["b"], 50)]))
+    response = await user.post(
+        f"/uploads/torrents/{added['task']['id']}/start",
+        json={"path": path(storage, "v"), "encrypt": False},
+    )
+    assert response.status_code == 429
+    assert response.json()["error"]["code"] == "daily_upload_limit"
+    await start(user, added["task"]["id"], path(storage, "v"), files=[1])
+    _, used, _ = await main.app.state.runtime.rate_limits.volume(
+        f"upload_bytes:user:{user.user_id}", 0, 10_000, 86400
+    )
+    assert used == 50
+    assert (await wait_task(user, added["task"]["id"]))["status"] == "done"
+    for child in await children(user, added["task"]["id"]):
+        await wait_task(user, child["id"])
+
+
+async def test_torrent_sends_run_as_background(client, storage, torrent, telegram):
+    from src.infrastructure.integrations.telegram.guard import BACKGROUND
+
+    flags = []
+    original = telegram.send
+
+    async def send(*args, **kwargs):
+        flags.append(BACKGROUND.get())
+        return await original(*args, **kwargs)
+
+    telegram.send = send
+    added = await add_file(client, make_torrent("bg.txt"))
+    await start(client, added["task"]["id"], path(storage, "bg"))
+    assert (await wait_task(client, added["task"]["id"]))["status"] == "done"
+    for child in await children(client, added["task"]["id"]):
+        assert (await wait_task(client, child["id"]))["status"] == "done"
+    assert flags and all(flags)

@@ -48,6 +48,7 @@ from src.infrastructure.integrations import (
     TelegramUnauthorizedError,
     TelegramUnavailableError,
     UnscannableFileError,
+    background,
 )
 from src.infrastructure.integrations.web import download
 from src.infrastructure.limits import file_limit
@@ -140,9 +141,15 @@ class UploadPipeline:
             if kind
             else nullcontext()
         )
+        driven = (
+            background()
+            if task["params"].get("source") == TaskSource.TORRENT
+            else nullcontext()
+        )
         try:
-            async with activity:
-                await step(task)
+            with driven:
+                async with activity:
+                    await step(task)
         except BaseException as error:
             if isinstance(error, TelegramUnauthorizedError):
                 await self._runtime.forget_telegram()

@@ -27,6 +27,14 @@ from src.application.schemas import (
     UploadServiceCreate,
 )
 from src.application.services.access import require
+from src.application.services.quota import (
+    check_send,
+    check_upload_volume,
+    counts_volume,
+    record_send,
+    record_upload_volume,
+    send_parts,
+)
 from src.application.services.storage import root_settings
 from src.application.services.task import TaskService
 from src.application.services.temp import cancel_task, temp_path, write_body
@@ -273,8 +281,12 @@ class TorrentService:
         )
         encrypt = base.with_defaults(actor.settings.uploads).encrypt
         await self._runtime.disk.check(size * (2 if encrypt else 1))
-        await self._uploads._check_send(actor, len(chosen))
-        items, children, queued_size, largest = [], [], 0, 0
+        parts = sum(send_parts(item["size"], encrypt) for item in chosen)
+        await check_send(self._runtime.rate_limits, actor, parts=parts, minute_parts=1)
+        await check_upload_volume(
+            self._runtime.rate_limits, self._runtime.guard, actor, size
+        )
+        items, children, queued_size, largest, queued_parts = [], [], 0, 0, 0
         try:
             for item in chosen:
                 path = f"{data.path.rstrip('/')}/{item['path']}"
@@ -293,8 +305,11 @@ class TorrentService:
                     children.append([item["index"], str(child["id"])])
                     queued_size += item["size"]
                     largest = max(largest, item["size"])
+                    queued_parts += child["params"]["quota_parts"]
             if children:
-                await self._launch(actor, task, data, children, queued_size, largest)
+                await self._launch(
+                    actor, task, data, children, queued_size, largest, queued_parts
+                )
             else:
                 await self._store.update(
                     task_id,
@@ -338,6 +353,7 @@ class TorrentService:
         children: list,
         size: int,
         largest: int,
+        parts: int,
     ) -> None:
         encrypt = (await self._store.get(children[0][1]))["params"]["encrypt"]
         needed = size * (2 if encrypt else 1) + largest
@@ -381,7 +397,9 @@ class TorrentService:
             queue,
             generation,
         )
-        await self._uploads._record_send(actor, len(children))
+        await record_send(self._runtime.rate_limits, actor, parts=parts, minute_parts=1)
+        if counts_volume(actor):
+            await record_upload_volume(self._runtime.rate_limits, actor.user_id, size)
         logger.info(
             "Torrent {} started: {} files, {} bytes", task["id"], len(children), size
         )
