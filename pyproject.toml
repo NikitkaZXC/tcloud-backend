@@ -1,6 +1,6 @@
 [project]
 name = "tcloud"
-version = "1.0.4"
+version = "1.0.5"
 license = "MIT"
 description = "tcloud: file storage in private Telegram channels"
 readme = "README.md"
