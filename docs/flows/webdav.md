@@ -67,7 +67,7 @@ the same password into `401` on the next request. A grant given back later reviv
 flowchart TD
     req["request to /dav/{name}/{path}"] --> opt{"OPTIONS?"}
     opt -->|yes| dav["200 DAV: 1, 2 (no auth)"]
-    opt -->|no| tls{"JWT_SECURE and scheme != https?"}
+    opt -->|no| tls{"JWT_SECURE and APP_WEBDAV_REQUIRE_HTTPS<br/>and scheme != https?"}
     tls -->|yes| f403["403 forbidden"]
     tls -->|no| hdr{"Authorization: Basic?"}
     hdr -->|no| chal["401 + WWW-Authenticate: Basic"]
@@ -192,9 +192,12 @@ Responses carry `Cache-Control: no-store` (security headers middleware).
 
 ## Security
 
-- HTTPS only: with `JWT_SECURE=true` (production) a request whose scheme is not `https` answers `403` (uvicorn takes the
-  scheme from `X-Forwarded-Proto` of the trusted proxies in `FORWARDED_ALLOW_IPS`). Basic credentials are sent with
-  every request, so plain HTTP would leak them.
+- HTTPS only: with `JWT_SECURE=true` and `APP_WEBDAV_REQUIRE_HTTPS=true` (both default, production) a request other than
+  `OPTIONS` whose scheme is not `https` answers `403` before the password is checked (uvicorn takes the scheme from
+  `X-Forwarded-Proto` of the trusted proxies in `FORWARDED_ALLOW_IPS`). Basic credentials are sent with every request,
+  so plain HTTP would leak them. `docker-compose.dev.yml` sets `APP_WEBDAV_REQUIRE_HTTPS=false` for the API, because the
+  dev stack is plain http on localhost (Vite on `:5173` proxies `/dav` to `:8000` and sends no `X-Forwarded-Proto`);
+  never set it to `false` on a server.
 - Brute force is handled only here (neither nginx layer limits Basic auth): wrong passwords back off exponentially per
   IP and per login (`sha256(lower(login))`): after `RATE_LIMIT_DAV_AUTH_FREE` (5) free failures within an hour each next
   one locks further attempts for `2^(n-5)` s, capped at `DAV_AUTH_IP_MAX_DELAY` (3600 s) per IP and
@@ -238,6 +241,21 @@ Copy the URL and password from the drives page (login = your login).
   `user = <login>`, `pass` = the drive password (stored obscured). Then `rclone copy`, `rclone sync` or `rclone mount`.
   rclone sends `Content-Length`, uses `MOVE` for renames and retries `503`; server-side copies (`COPY`) fail with `501`
   (whether rclone then falls back to download and upload was not verified).
+
+### In development (plain http)
+
+The drives page shows `http://localhost:5173/dav/<name>/` (the page's origin plus the path); it works once the API runs
+with `APP_WEBDAV_REQUIRE_HTTPS=false` (dev compose). Check it with
+`curl -u <login> -X PROPFIND -H 'Depth: 1' http://localhost:5173/dav/<name>/` (`207`; `403` means the API still
+requires HTTPS: rebuild with `make dev-up-all`). The Vite proxy passes every WebDAV method and header and streams big
+`PUT` bodies; `/dav/<name>` without the trailing slash works too. Over http the OS clients are picky about Basic auth:
+
+- Windows Explorer refuses Basic over http unless `BasicAuthLevel` is `2` (registry key above, then restart WebClient);
+  the address is `http://localhost:5173/dav/<name>/` (or `\\localhost@5173\dav\<name>`).
+- Finder: sabre/dav lists Basic auth as supported, but reports of Finder declining Basic over plain http exist and were
+  not checked here.
+- For testing in dev prefer rclone (`url = http://localhost:5173/dav/<name>/`), Cyberduck or curl, which send Basic over
+  http without complaint.
 
 Sources for client behaviour: sabre/dav notes on Finder (chunked `PUT`, `LOCK` required for writing, `._` and
 `.DS_Store` files), Microsoft's WebDAV redirector registry settings (`BasicAuthLevel`, `FileSizeLimitInBytes`), rclone's
