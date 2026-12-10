@@ -276,6 +276,7 @@ class FolderService:
         archive_format: ArchiveFormat | None,
         priority: str | None,
         name: str | None,
+        share_id: UUID | None = None,
     ) -> TaskServiceRead:
         archive_format = archive_format or actor.settings.archives.format
         priority = priority or actor.settings.archives.priority
@@ -329,6 +330,7 @@ class FolderService:
             archive_format,
             priority,
             f"{title}.{archive_format}",
+            share_id,
         )
 
     @staticmethod
@@ -361,14 +363,16 @@ class FolderService:
                 limit=limit,
             )
 
-    async def _archive_running(self, actor: Actor) -> bool:
+    async def _archive_running(self, actor: Actor, share_id: UUID | None) -> bool:
         store = self._runtime.store
         tasks = [
             task
             for task in await store.get_many(
-                await store.user_task_ids(actor.user_id), ("source", "status")
+                await store.user_task_ids(actor.user_id),
+                ("source", "status", "share_id"),
             )
             if task.get("status") not in TaskStatus.finished()
+            and task.get("share_id") == (str(share_id) if share_id else None)
         ]
         legacy = [task["id"] for task in tasks if "source" not in task]
         if legacy:
@@ -388,6 +392,7 @@ class FolderService:
         archive_format: ArchiveFormat,
         priority: str,
         name: str,
+        share_id: UUID | None = None,
     ) -> TaskServiceRead:
         if not session_exists(TelegramSession.UPLOAD):
             raise SessionNotAuthorizedError(
@@ -407,6 +412,7 @@ class FolderService:
             "priority": level,
             "priority_level": level.level,
             "source": TaskSource.ARCHIVE,
+            "share_id": share_id,
             "path": join_path(storage_id, base),
             "bytes_done": 0,
             "bytes_total": sum(sizes),
@@ -423,13 +429,16 @@ class FolderService:
                 "format": archive_format,
                 "file_ids": [file.id for file in files],
                 "file": str(temp_path(f"archive.{archive_format}")),
+                "share_id": share_id,
             },
         }
         store = self._runtime.store
         async with store.disk_lock():
-            if await self._archive_running(actor):
+            if await self._archive_running(actor, share_id):
                 raise ArchiveInProgressError(
-                    "your previous archive is still being built, wait or cancel it"
+                    "an archive of this link is still being built, retry later"
+                    if share_id
+                    else "your previous archive is still being built, wait or cancel it"
                 )
             needed = sum(sizes) + max(sizes, default=0)
             await check_quota(store, actor, needed, False)

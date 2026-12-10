@@ -384,6 +384,21 @@ async def retry_task(
     return await upload_service.retry(actor, task_id)
 
 
+def archive_response(
+    archive: dict, response_class: type[FileResponse] = FileResponse
+) -> FileResponse:
+    return response_class(
+        archive["path"],
+        media_type=MEDIA_TYPES[archive["format"]],
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(archive['name'])}",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox",
+            "Cache-Control": "no-transform",
+        },
+    )
+
+
 @stream_router.get(
     path="/tasks/{task_id}/archive",
     name="tasks:archive",
@@ -396,14 +411,4 @@ async def download_archive(
     actor: Actor = Depends(get_actor),
     task_service: TaskService = Depends(get_service_task),
 ) -> FileResponse:
-    archive = await task_service.open_archive(task_id, actor)
-    return FileResponse(
-        archive["path"],
-        media_type=MEDIA_TYPES[archive["format"]],
-        headers={
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(archive['name'])}",
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "sandbox",
-            "Cache-Control": "no-transform",
-        },
-    )
+    return archive_response(await task_service.open_archive(task_id, actor))

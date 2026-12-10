@@ -30,13 +30,14 @@ admin, no longer manages the link); anyone else gets `404 share_link_not_found`.
 
 | Mode | `can_read` | `can_upload` | Outsider can |
 |---|---|---|---|
-| View | true | false | info, list the subtree, thumbnails, download files |
+| View | true | false | info, list the subtree, thumbnails, download files, download the folder or a selection as an archive |
 | Upload (drop box) | false | true | info and upload into the link folder only; no listing, no download, responses never contain names |
 | View + upload | true | true | both; uploads may go into existing subfolders (`path`) |
 
 A file link is always view (`422 share_invalid_mode` otherwise). Outsiders never delete, rename, move or overwrite.
-Folder archives are not offered through links: archives are background tasks owned by a user and downloaded by that
-user only (flows/folders-and-files.md), there is no cheap anonymous owner for them.
+Folder and storage links with `can_read` also build archives of the whole subtree, a subfolder or a selection
+("Archives" below). File links and upload-only links do not (`403 share_forbidden`). There is no per-link switch: every
+view link can archive.
 
 ## Target binding
 
@@ -93,10 +94,13 @@ All under `/api/public/shares/{token}`, no account, rate limited per IP by `SHAR
 | `GET /files/{id}/download` | like `GET /api/files/{id}/download`: `Range`, `If-Range`, `ETag`/`304`, media inline, everything else attachment, `nosniff` + CSP `sandbox` |
 | `GET /files/{id}/thumb` | like `GET /api/files/{id}/thumb` |
 | `POST /uploads?name=&path=` | raw body with `Content-Length`; `202 {"status": "accepted", "size"}` |
+| `POST /archives` | JSON `{"folders": ["", "sub/dir"], "files": ["<uuid>"], "format": "zip"}`, all optional; nothing selected = the whole link folder → `202` archive state (below) |
+| `GET /archives/{id}` | archive state: `{"id", "status", "stage", "progress", "queue_position", "error", "archive": {"name", "format", "files", "size", "expires_at"}, "created_at", "updated_at"}` |
+| `GET /archives/{id}/download` | the ready archive, like `GET /api/tasks/{id}/archive` (`attachment`, `nosniff`, CSP `sandbox`, `Range`) |
 
 Errors: `404 share_not_found` (above), `401 share_password_required` / `share_password_invalid`, `403 share_forbidden`
 (the mode does not allow it: listing or download on an upload-only link, upload on a view link, listing a file link, `path`
-on an upload-only upload), `404 file_not_found` for a file outside the link (a sibling of a file link, anything outside
+on an upload-only upload, an archive on an upload-only or file link), `404 file_not_found` for a file outside the link (a sibling of a file link, anything outside
 the folder, a file of another storage, even one the creator cannot read), `404 folder_not_found`, `422 invalid_path`, `413 too_large` (over `max_file_size`), `413 share_quota_exceeded`
 (over `max_upload_bytes`), `411 length_required`, plus the usual upload errors.
 
@@ -127,6 +131,62 @@ size is reserved atomically: `UPDATE ... SET uploaded_bytes = uploaded_bytes + s
 max_upload_bytes`; a failed request gives it back. Bytes accepted and later rejected by the pipeline (virus, unscannable)
 stay counted. The task belongs to the creator: it shows in their tasks and counts towards their temp quota and Telegram send quota (also for a root creator, who is otherwise exempt). Downloads and thumbnails of one link run at most `RATE_LIMIT_SHARE_LINK_STREAMS` (4) at once; more answer `429 rate_limited` with `retry_after`.
 Single POST only, no upload sessions, so one file is limited by the effective `max_file_size` and the request body time.
+
+### Archives
+
+`POST /archives` builds a zip/7z/tar.* archive of what the link opens, through the same code as
+`POST /api/folders/archive/selection` (flows/folders-and-files.md): `folders` are paths relative to the link root (`""` =
+the link folder itself, validated like `path` above, `422 invalid_path`), `files` are file ids that must lie in the link
+subtree (`404 file_not_found` otherwise, before anything else), `format` defaults to the creator's `archives.format`;
+an empty selection means the whole link folder. Inside the archive paths are relative to the common parent, as for
+account archives (a whole `docs` link gives `docs/...`). The archive name is the folder name (`docs.zip`), `shared.zip`
+for a storage link or a mixed selection on one; storage ids never appear. A folder that does not exist answers
+`404 folder_not_found` without the path. The usual limits and errors apply: `UPLOAD_ARCHIVE_MAX_ITEMS`
+(`422 too_many_items`, checked before any lookup), `UPLOAD_ARCHIVE_MAX_FILES`, `UPLOAD_ARCHIVE_MAX_SIZE_MB` (`413 too_large`),
+disk space (`507`), the creator's temp quota (`507 temp_quota_exceeded`; root creators are exempt as everywhere),
+`503 telegram_unauthorized` without the upload session.
+
+Ownership and binding:
+
+- The task belongs to the **link creator** (`user_id`): it counts against the creator's temp quota and shows in their
+  `GET /api/tasks` (they can watch, cancel and download it like their own). It also carries `share_id` = the link id
+  (top-level and in `params`).
+- Public `GET /archives/{id}` and `/download` find the task only when its `share_id` is the link of the token
+  (`404 task_not_found` for another link's archive, the creator's own archives or any other task). A password link needs
+  the unlock cookie for all three routes, like every other public route.
+- At most one unfinished archive per link (`409 archive_in_progress`, checked under `job:disk` like the per-user rule).
+  Link archives do not count towards the creator's own one-archive rule, and the creator's archives do not block links.
+- `POST /archives` is limited per IP by `SHARE_ARCHIVE_IP` (10 / hour) on top of `SHARE_IP`. A download takes one of
+  the link's `SHARE_LINK_STREAMS` slots for as long as the file streams; the build itself reads Telegram in
+  `worker-telegram` (one archive per link at a time, like any archive).
+- Revoke: `DELETE /api/shares/{id}` and `POST /api/shares/close` cancel the link's unfinished archives
+  (`temp.drop_link_archives` → `cancel_task`) and delete finished archive files at once. Expiry, a deleted target or
+  creator, a blocked or demoted creator: the worker re-checks the link (`ShareRepository.is_valid`, same SQL as a public
+  request) before the build, at most every 5 s between files (`pipeline.LINK_CHECK`) and before marking it done, and cancels the task
+  (`cancelled`). A finished archive of a link that expired is no longer reachable (every public request resolves the
+  link first, `404 share_not_found`) and its file is removed at `UPLOAD_ARCHIVE_TTL` like any archive; the creator can
+  still download it from `GET /api/tasks/{id}/archive` until then.
+- TTL: `UPLOAD_ARCHIVE_TTL`, as for account archives (`archive.expires_at`).
+
+```mermaid
+sequenceDiagram
+    participant B as Browser /s/token
+    participant A as API /api/public/shares/token
+    participant R as Redis
+    participant T as worker-telegram
+    B->>A: POST /archives {folders, files, format}
+    A->>A: resolve link (+ unlock cookie), SHARE_IP, SHARE_ARCHIVE_IP
+    A->>A: can_read, not a file link, paths inside the subtree, files held by the link
+    A->>R: under job:disk: no unfinished archive with share_id = link? create task (user_id = creator, share_id)
+    A-->>B: 202 {id, status}
+    T->>T: link still valid? (before, every 5 s, before done) else cancelled
+    B->>A: GET /archives/{id}
+    A-->>B: state (404 task_not_found if share_id differs)
+    B->>A: GET /archives/{id}/download
+    A->>R: take a share_streams slot
+    A-->>B: file (Range)
+    Note over A,R: DELETE /api/shares/{id} or /shares/close: cancel unfinished, delete finished files
+```
 
 ## Who has access
 

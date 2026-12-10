@@ -8,6 +8,7 @@ from src.api.schemas.base import RequestBody
 from src.api.schemas.folder import LIST_LIMIT_MAX
 from src.application.schemas import (
     AccessEntryServiceRead,
+    PublicArchiveServiceRead,
     PublicListingServiceRead,
     PublicShareServiceRead,
     ShareCloseServiceRead,
@@ -15,6 +16,7 @@ from src.application.schemas import (
     ShareServiceRead,
     ShareUploadServiceRead,
 )
+from src.infrastructure.enums import ArchiveFormat
 from src.utilities.formatters import FileSize, TcloudPath
 
 ShareLabel = Annotated[str, Field(min_length=1, max_length=200)]
@@ -105,4 +107,14 @@ class PublicListingResponse(PublicListingServiceRead):
 
 
 class ShareUploadResponse(ShareUploadServiceRead):
+    pass
+
+
+class PublicArchiveCreate(RequestBody):
+    files: list[UUID] = Field(default_factory=list)
+    folders: list[Annotated[str, Field(max_length=1024)]] = Field(default_factory=list)
+    format: ArchiveFormat | None = None
+
+
+class PublicArchiveResponse(PublicArchiveServiceRead):
     pass

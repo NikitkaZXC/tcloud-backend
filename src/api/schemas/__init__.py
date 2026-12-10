@@ -29,6 +29,8 @@ from .guard import TelegramGuardConfigUpdate, TelegramGuardResponse
 from .settings import SettingsResponse, SettingsUpdate
 from .share import (
     AccessEntryResponse,
+    PublicArchiveCreate,
+    PublicArchiveResponse,
     PublicListingResponse,
     PublicListParams,
     PublicShareResponse,
@@ -176,6 +178,8 @@ __all__ = [
     "UserSessionResponse",
     "SessionsRevokedResponse",
     "UserUpdate",
+    "PublicArchiveCreate",
+    "PublicArchiveResponse",
     "PublicListingResponse",
     "PublicListParams",
     "AccessEntryResponse",

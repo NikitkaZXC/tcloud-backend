@@ -100,6 +100,7 @@
 | `FILE_READ_USER` | 3000 / 60 s | user | `GET /api/files/{id}/download`, `/files/{id}/thumb`, `/tasks/{id}/archive`, instead of the shared rule, so that the grid of a big folder does not hit 429 |
 | `SHARE_IP` | 600 / 60 s | IP | every `/api/public/shares/{token}/*` route |
 | `SHARE_UPLOAD_IP` | 60 / 60 s | IP | `POST /api/public/shares/{token}/uploads`, on top of `SHARE_IP` |
+| `SHARE_ARCHIVE_IP` | 10 / 3600 s | IP | `POST /api/public/shares/{token}/archives`, on top of `SHARE_IP` |
 | `SHARE_UNLOCK_IP` | 10 / 60 s | IP | `POST /api/public/shares/{token}/unlock` (every attempt counts) |
 | `DAV_USER` | 3000 / 60 s | user | every authenticated `/dav/…` request (flows/webdav.md) |
 | `DAV_PASSWORD_USER` | 60 / 600 s | user | `GET`/`POST /api/webdav/drives/{id}/password` |
@@ -113,7 +114,7 @@ password is checked. The per-link cap is short on purpose: a stranger with the t
 a minute instead of locking the link (the old fixed per-link window), while guessing stays at about one try per minute
 per link plus the per-IP limits; passwords of new links need at least 8 characters.
 
-Public downloads and thumbnails hold one of `RATE_LIMIT_SHARE_LINK_STREAMS` (4) slots per link while they talk to Telegram
+Public downloads, archive downloads and thumbnails hold one of `RATE_LIMIT_SHARE_LINK_STREAMS` (4) slots per link while they talk to Telegram
 and stream (Redis zset `share_streams:{link}`, members refreshed every second and expiring after 5 s, so a dead process
 frees its slots): more at once answer `429 rate_limited` (`retry_after` 5). All public uploads count against the
 creator's Telegram send quota, also when the creator is root (`UploadService._send_rules(public=True)`), so an
@@ -273,8 +274,17 @@ works until it expires or is revoked, so revoke links that should stop working.
   `409 upload_in_progress` without the path; it tells the uploader only that someone is uploading that very name right now.
 - Who may publish: only admins, root and users with `can_share` (set by an admin at approval or later) create or edit
   links (`403 share_not_allowed`); links made before the flag was taken away keep working until they are revoked.
-- Load on the single Telegram account: at most `SHARE_LINK_STREAMS` downloads/thumbnails per link at once, public
-  uploads always count against the send quota ("Rate limiting").
+- Load on the single Telegram account: at most `SHARE_LINK_STREAMS` downloads/thumbnails/archive downloads per link at once, public
+  uploads always count against the send quota ("Rate limiting"). Public archives: one unfinished archive per link,
+  `SHARE_ARCHIVE_IP` per IP, the usual `UPLOAD_ARCHIVE_MAX_*` caps and the creator's temp quota.
+- Public archives (flows/shares.md "Archives"): the task is the creator's and carries `share_id`; the public routes serve
+  it only to the same link (another token, even of the same folder, gets `404 task_not_found`) and only after the
+  usual link resolution and unlock cookie. Selections are confined like downloads (relative paths through
+  `check_segment`, file ids checked with `Share.holds` before anything else). Revoking or closing a link cancels its
+  unfinished archives and deletes finished files; expiry or loss of the creator's rights cancels a running build at
+  the next worker check (≤ 5 s). Residual risk: a finished archive of an expired link stays on disk (unreachable for
+  the public) until `UPLOAD_ARCHIVE_TTL`; root-created links are exempt from the temp quota, so each such link can hold
+  one archive of up to `UPLOAD_ARCHIVE_MAX_SIZE_MB` at a time (`UPLOAD_MIN_FREE_DISK_MB` still guards the disk).
 - Abuse of uploads: antivirus is forced (`force_scan`, root's `uploads.antivirus=false` and admin bypasses do not apply), files above
   the ClamAV limit are refused, `max_file_size`/`max_upload_bytes` are enforced by atomic SQL, `SHARE_UPLOAD_IP`, plus the
   creator's temp quota and Telegram send quota (the task is the creator's). Residual risk: root is exempt from temp

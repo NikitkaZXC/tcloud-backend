@@ -13,7 +13,7 @@ from fastapi import (
     Response,
     status,
 )
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from src.api.dependencies import (
     RateLimiter,
@@ -23,8 +23,11 @@ from src.api.dependencies import (
     rate_limit_by_ip,
 )
 from src.api.routes.file import requested_range, stream_file
+from src.api.routes.upload import archive_response
 from src.api.schemas import (
     AccessEntryResponse,
+    PublicArchiveCreate,
+    PublicArchiveResponse,
     PublicListingResponse,
     PublicListParams,
     PublicShareResponse,
@@ -366,3 +369,72 @@ async def upload_public_file(
     return await share_service.upload(
         share, params.path, params.name, content_length, request.stream()
     )
+
+
+@public_router.post(
+    path="/archives",
+    dependencies=[
+        Depends(rate_limit_by_ip("share_archive", settings.rate_limit.SHARE_ARCHIVE_IP))
+    ],
+    name="public:archive",
+    summary="Build an archive of the shared folder, a subfolder or a selection (paths relative to the link) in the background",
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_public_archive(
+    data: PublicArchiveCreate,
+    share: Share = Depends(get_share),
+    share_service: ShareService = Depends(get_service_share),
+) -> PublicArchiveResponse:
+    return await share_service.archive(share, data.files, data.folders, data.format)
+
+
+@public_router.get(
+    path="/archives/{task_id}",
+    name="public:archive-status",
+    summary="State of an archive built through this link",
+    status_code=status.HTTP_200_OK,
+)
+async def get_public_archive(
+    task_id: UUID,
+    share: Share = Depends(get_share),
+    share_service: ShareService = Depends(get_service_share),
+) -> PublicArchiveResponse:
+    return await share_service.archive_status(share, task_id)
+
+
+class SlottedFile(FileResponse):
+    store: TaskStore
+    link_id: UUID
+    member: str
+
+    async def __call__(self, scope, receive, send) -> None:
+        async with self.store.slot("share_streams", self.link_id, self.member):
+            await super().__call__(scope, receive, send)
+
+
+@public_router.get(
+    path="/archives/{task_id}/download",
+    name="public:archive-download",
+    summary="Download an archive built through this link (Range supported)",
+    status_code=status.HTTP_200_OK,
+    response_class=FileResponse,
+)
+async def download_public_archive(
+    task_id: UUID,
+    share: Share = Depends(get_share),
+    share_service: ShareService = Depends(get_service_share),
+    runtime: AppRuntime = Depends(get_runtime),
+) -> FileResponse:
+    member = await stream_slot(runtime, share)
+    try:
+        archive = await share_service.open_archive(share, task_id)
+    except BaseException:
+        await runtime.store.drop_slot("share_streams", share.link.id, member)
+        raise
+    response = archive_response(archive, SlottedFile)
+    response.store, response.link_id, response.member = (
+        runtime.store,
+        share.link.id,
+        member,
+    )
+    return response
