@@ -191,6 +191,8 @@ async def test_os_junk_is_accepted_and_discarded(client, root_drive, dav):
     assert (await dav.request("MKCOL", url + ".Trashes", auth=auth)).status_code == 201
     assert (await dav.delete(url + ".DS_Store", auth=auth)).status_code == 204
     assert (await dav.get(url + ".DS_Store", auth=auth)).status_code == 404
+    probe = await dav.request("PROPFIND", url + "._photo.jpg", auth=auth)
+    assert probe.status_code == 404
     assert list(await listing(dav, url, auth)) == [url]
     assert (
         await main.app.state.runtime.store.user_task_ids(

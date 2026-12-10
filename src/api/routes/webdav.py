@@ -74,6 +74,7 @@ READ_CHUNK = 256 * 1024
 TOKEN = re.compile(r"<(opaquelocktoken:[^>]+)>")
 SECONDS = re.compile(r"Second-(\d{1,10})", re.IGNORECASE)
 UNSAFE_XML = (b"<!doctype", b"<!entity")
+PROBES = {"GET", "HEAD", "PROPFIND", "PROPPATCH"}
 
 ET.register_namespace("D", DAV)
 
@@ -591,6 +592,8 @@ async def dav(
     await limiter.hit(
         "dav", f"user:{drive.actor.user_id}", settings.rate_limit.DAV_USER
     )
+    if request.method in PROBES and junk(path):
+        return Response(status_code=status.HTTP_404_NOT_FOUND)
     call = Call(
         request=request,
         name=name,

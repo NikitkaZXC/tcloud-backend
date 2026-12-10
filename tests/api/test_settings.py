@@ -42,6 +42,7 @@ DEFAULTS = {
         "file_columns": {},
     },
     "telegram": {"chat_folder": True},
+    "webdav": {"max_uploads": 4},
 }
 
 
