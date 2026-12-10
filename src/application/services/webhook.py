@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import time
 from collections.abc import Callable, Coroutine
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -52,9 +53,13 @@ async def _payload(
     async with sessions() as session:
         view = await TaskService(session, store).get(UUID(str(task_id)), None)
     body = json.dumps(jsonable_encoder(view)).encode()
-    signature = hmac.new(webhook_key(view.user_id), body, hashlib.sha256).hexdigest()
+    timestamp = str(int(time.time()))
+    signature = hmac.new(
+        webhook_key(view.user_id), f"{timestamp}.".encode() + body, hashlib.sha256
+    ).hexdigest()
     return body, {
         "Content-Type": "application/json",
+        "X-Tcloud-Timestamp": timestamp,
         "X-Tcloud-Signature": f"sha256={signature}",
         "X-Tcloud-User": str(view.user_id),
     }
