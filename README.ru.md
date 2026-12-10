@@ -88,8 +88,10 @@ make dev-up-all   # API http://127.0.0.1:8000 (Swagger /docs), Flower 127.0.0.1:
 ([docs/development.md](docs/development.md)).
 
 На сервере ничего не собирается: `make up` скачивает `ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}`.
-Swagger там выключен, вход в Telegram делается на странице `/telegram` фронтенда ([docs/deployment.md](docs/deployment.md)).
-Порядок запуска:
+Swagger там выключен, порт 8000 не публикуется, вход в Telegram делается на странице `/telegram` фронтенда. Prod-compose
+усилен: миграции выполняет одноразовый сервис `migrate` от владельца БД, API и воркеры работают под ролью Postgres только с
+DML и ограниченным ACL-пользователем Redis, все контейнеры без capabilities, образы закреплены по digest
+([docs/deployment.md](docs/deployment.md), там же инструкция по обновлению существующего сервера). Порядок запуска:
 
 ```bash
 cd tcloud-backend && make env && make up   # 1. API как `app` в tcloud_default

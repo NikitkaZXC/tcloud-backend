@@ -4,11 +4,21 @@ x-logging: &logging
   driver: json-file
   options: {max-size: 50m, max-file: "5"}
 
+x-hardening: &hardening
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 x-app: &app
+  <<: *hardening
   image: ghcr.io/nikitkazxc/tcloud-backend:${TCLOUD_VERSION:-latest}
   env_file: .env
   environment: &app-env
     POSTGRES_HOST: postgres
+    POSTGRES_USER: ${POSTGRES_APP_USER:-tcloud_app}
+    POSTGRES_PASSWORD: ${POSTGRES_APP_PASSWORD:?run make env to set POSTGRES_APP_PASSWORD}
+    REDIS_USER: ${REDIS_APP_USER:-tcloud_app}
+    REDIS_PASSWORD: ${REDIS_APP_PASSWORD:?run make env to set REDIS_APP_PASSWORD}
+    RUN_MIGRATIONS: "0"
     CLAMAV_HOST: clamav
     RABBITMQ_HOST: rabbitmq
     REDIS_HOST: redis
@@ -34,6 +44,20 @@ x-worker-depends: &worker-depends
   rabbitmq: {condition: service_healthy}
 
 services:
+  migrate:
+    <<: *app
+    environment:
+      <<: *app-env
+      POSTGRES_USER: ${POSTGRES_USER:-tcloud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_APP_USER: ${POSTGRES_APP_USER:-tcloud_app}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?run make env to set POSTGRES_APP_PASSWORD}
+      RUN_MIGRATIONS: "1"
+    command: ["true"]
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+
   app:
     <<: *app
     environment:
@@ -41,17 +65,13 @@ services:
       APP_DOCS_URL: ${APP_DOCS_URL:-}
       APP_REDOC_URL: ${APP_REDOC_URL:-}
       APP_OPENAPI_URL: ${APP_OPENAPI_URL:-}
-    ports:
-      - "127.0.0.1:8000:8000"
     depends_on:
       <<: *worker-depends
+      migrate: {condition: service_completed_successfully}
       clamav: {condition: service_started}
 
   worker-download:
     <<: *app
-    environment:
-      <<: *app-env
-      RUN_MIGRATIONS: "0"
     command:
       - sh
       - -c
@@ -63,9 +83,6 @@ services:
 
   worker-prepare:
     <<: *app
-    environment:
-      <<: *app-env
-      RUN_MIGRATIONS: "0"
     command:
       - sh
       - -c
@@ -78,9 +95,6 @@ services:
 
   worker-telegram:
     <<: *app
-    environment:
-      <<: *app-env
-      RUN_MIGRATIONS: "0"
     command:
       - sh
       - -c
@@ -96,21 +110,21 @@ services:
     volumes: []
     environment:
       RUN_MIGRATIONS: "0"
-      RABBITMQ_USER: ${RABBITMQ_USER:-tcloud}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
-      FLOWER_USER: ${FLOWER_USER:-tcloud}
-      FLOWER_PASSWORD: ${FLOWER_PASSWORD:?set FLOWER_PASSWORD in .env}
-    command:
-      - sh
-      - -c
-      - exec celery --broker="amqp://$${RABBITMQ_USER}:$${RABBITMQ_PASSWORD}@rabbitmq:5672//" flower --port=5555 --basic-auth="$${FLOWER_USER}:$${FLOWER_PASSWORD}"
+      CELERY_BROKER_URL: amqp://${RABBITMQ_USER:-tcloud}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}@rabbitmq:5672//
+      FLOWER_BASIC_AUTH: ${FLOWER_USER:-tcloud}:${FLOWER_PASSWORD:?set FLOWER_PASSWORD in .env}
+    command: ["celery", "flower", "--port=5555"]
     ports:
       - "127.0.0.1:5555:5555"
+    networks: [default, flower]
     depends_on:
       rabbitmq: {condition: service_healthy}
 
   postgres:
-    image: postgres:19
+    <<: *hardening
+    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    read_only: true
+    tmpfs: [/tmp, /var/run/postgresql]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-tcloud}
       POSTGRES_USER: ${POSTGRES_USER:-tcloud}
@@ -125,12 +139,16 @@ services:
     logging: *logging
 
   rabbitmq:
-    image: rabbitmq:4-alpine
+    <<: *hardening
+    image: rabbitmq:4-alpine@sha256:c71e1fed771e837b535e8dc6f54f09b6048190b71e85003d02afc07e6542f0df
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    read_only: true
+    tmpfs: [/tmp]
     hostname: rabbitmq
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-tcloud}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD in .env}
-      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit consumer_timeout 86400000"
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit consumer_timeout 86400000 -rabbit default_user_tags []"
     volumes:
       - rabbitmq:/var/lib/rabbitmq
     healthcheck:
@@ -141,10 +159,24 @@ services:
     logging: *logging
 
   redis:
-    image: redis:8
+    <<: *hardening
+    image: redis:8@sha256:388ac71aef2483ab383a2efe3dfc8bbb1f746339e5239382969b35070b73d00b
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, SETPCAP]
+    read_only: true
+    tmpfs: [/tmp]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
-    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+      REDIS_APP_USER: ${REDIS_APP_USER:-tcloud_app}
+      REDIS_APP_PASSWORD: ${REDIS_APP_PASSWORD:?run make env to set REDIS_APP_PASSWORD}
+    command:
+      - sh
+      - -c
+      - >-
+        umask 077 &&
+        printf 'user default on >%s ~* &* +@all\nuser %s on >%s resetkeys ~tcloud:* resetchannels -@all +@all -@dangerous\n'
+        "$$REDIS_PASSWORD" "$$REDIS_APP_USER" "$$REDIS_APP_PASSWORD" > /tmp/users.acl &&
+        chown redis /tmp/users.acl &&
+        exec docker-entrypoint.sh redis-server --aclfile /tmp/users.acl --appendonly yes
     volumes:
       - redis:/data
     healthcheck:
@@ -155,7 +187,11 @@ services:
     logging: *logging
 
   clamav:
-    image: clamav/clamav:1.5.4-debian
+    <<: *hardening
+    image: clamav/clamav:1.5.4-debian@sha256:6982509b9e1415bf23cb49d0c55872fdd57fd2b92be33fa26d487da42d322076
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID]
+    read_only: true
+    tmpfs: [/tmp, /run, /var/log/clamav]
     volumes:
       - clamdb:/var/lib/clamav
       - ./docker/clamd.conf:/etc/clamav/clamd.conf:ro
@@ -168,6 +204,8 @@ networks:
     ipam:
       config:
         - subnet: 172.31.251.0/24
+  flower:
+    name: tcloud-flower
 
 volumes:
   pgdata:

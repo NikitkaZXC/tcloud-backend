@@ -338,7 +338,9 @@ async def test_cancel_in_queue_sends_webhook(client, telegram, storage, remote):
     expected = (
         "sha256="
         + hmac.new(
-            webhook_key(headers["X-Tcloud-User"]), body, hashlib.sha256
+            webhook_key(headers["X-Tcloud-User"]),
+            f"{headers['X-Tcloud-Timestamp']}.".encode() + body,
+            hashlib.sha256,
         ).hexdigest()
     )
     assert headers["X-Tcloud-Signature"] == expected

@@ -1,12 +1,18 @@
 # Deployment
 
-`docker-compose.prod.yml`: `app` (API), `worker-download`, `worker-prepare`, `worker-telegram`, `flower`, `postgres:18`,
-`rabbitmq:4`, `redis:8`, `clamav`.
+`docker-compose.prod.yml`: `migrate` (one-shot), `app` (API), `worker-download`, `worker-prepare`, `worker-telegram`,
+`flower`, `postgres:19`, `rabbitmq:4`, `redis:8`, `clamav`. Service images and the `Dockerfile` base images are pinned by
+digest (`name:tag@sha256:…`, the tag stays readable in the reference); Dependabot (`.github/dependabot.yml`, ecosystems
+`docker` and `docker-compose`, monthly, one grouped PR each, no major bumps of Postgres/Redis/RabbitMQ) moves tag and
+digest together.
 One image for the API and the workers: `python:3.14-slim` + ffmpeg + uv, runtime dependencies only, user `appuser`. No compiler in the image: every dependency must install from a prebuilt wheel (the only sdist is pure-Python `pyaes`); `tests/unit/test_image_wheels.py` checks `uv.lock` has a cp wheel for the image's Python on x86_64 and aarch64 and that the base image Python equals the CI one, so bumping the base image before wheels exist fails the tests instead of the release build.
-`scripts/docker-entrypoint.sh` applies migrations (workers have `RUN_MIGRATIONS=0`) and runs the service command.
+`scripts/docker-entrypoint.sh` with `RUN_MIGRATIONS=1` applies migrations and then creates or updates the app database
+role (`python -m src.infrastructure.database.roles`, below), then runs the service command. In prod only the one-shot
+`migrate` service does this (as the schema owner); `app` starts after it exits successfully, and `app` and the workers run
+with `RUN_MIGRATIONS=0` as the app role.
 
 ```bash
-make env            # fill in TELEGRAM_API_ID / TELEGRAM_API_HASH in .env; RabbitMQ, Redis and Flower passwords are generated
+make env            # fill in TELEGRAM_API_ID / TELEGRAM_API_HASH in .env; Postgres, RabbitMQ, Redis and Flower passwords are generated
 make up             # pull the image and start (nothing is built on the server)
 make logs
 ```
@@ -35,15 +41,19 @@ the volume was deleted or the session was terminated in Telegram. Without sign-i
 - Swagger, ReDoc and `/openapi.json` are disabled in prod: compose passes `app` empty `APP_DOCS_URL`, `APP_REDOC_URL`,
   `APP_OPENAPI_URL` (an empty value means no route, `404`). To sign in to Telegram through Swagger temporarily without
   the frontend, set `APP_DOCS_URL=/docs` and `APP_OPENAPI_URL=/openapi.json` in `.env`, run
-  `docker compose -f docker-compose.prod.yml up -d app` and open `http://127.0.0.1:8000/docs` on the server or through
-  `ssh -L 8000:127.0.0.1:8000`, without publishing it through the proxy; then remove the variables and recreate `app` the same way.
+  `docker compose -f docker-compose.prod.yml up -d app`, look up the container address with
+  `docker inspect -f '{{(index .NetworkSettings.Networks "tcloud_default").IPAddress}}' tcloud-app-1` and open
+  `http://<that address>:8000/docs` through `ssh -L 8000:<that address>:8000 <server>` as `http://127.0.0.1:8000/docs`,
+  without publishing it through the proxy; then remove the variables and recreate `app` the same way.
 - **`FORWARDED_ALLOW_IPS`** (in `.env`, compose passes it to the API, default `172.31.251.0/24,172.31.250.0/24`): the
   addresses from which uvicorn trusts `X-Forwarded-For`: the backend network `tcloud_default` (the frontend nginx) and
   `tcloud-edge` (the `tcloud-nginx` TLS edge, created by `tcloud-frontend`). Both subnets are fixed, so this value needs no
   lookup; **never `*`**. Otherwise the API sees one proxy IP for all
   clients: the IP limits (`SIGNIN_IP`, `REFRESH_IP`, `HEALTH_IP`) are shared by everyone, and one password brute force
   locks everyone out of sign-in (security.md, "Rate limiting").
-- The port is `127.0.0.1:8000`. Outside access goes through `tcloud-frontend` (its nginx proxies `/api/*` to `app:8000`, keeping `Host`, otherwise the `Origin` check rejects requests, see security.md) behind the `tcloud-nginx` TLS edge; start order: this repo, `tcloud-frontend`, `tcloud-nginx`, each with `make up`.
+- Port 8000 is not published in prod (only the dev compose publishes `127.0.0.1:8000`). For a quick look on the server use
+  `docker compose -f docker-compose.prod.yml exec app python -c "import urllib.request as u; print(u.urlopen('http://127.0.0.1:8000/api/health').read())"`
+  (the image has no curl) or the container address from `docker inspect` as above. Outside access goes through `tcloud-frontend` (its nginx proxies `/api/*` to `app:8000`, keeping `Host`, otherwise the `Origin` check rejects requests, see security.md) behind the `tcloud-nginx` TLS edge; start order: this repo, `tcloud-frontend`, `tcloud-nginx`, each with `make up`.
 - `make env` puts the RS256 JWT keys into `certs/` (they never get into git or the image), compose mounts them into `/certs` read-only.
   Cookies are `Secure` (`JWT_SECURE=true`): TLS is required outside. The app in the container is uid 1000: on Linux, if you are not uid 1000,
   run `sudo chown 1000 certs/jwt-private.pem`, otherwise the API does not start (`JWT key ... is not readable`).
@@ -58,8 +68,11 @@ the volume was deleted or the session was terminated in Telegram. Without sign-i
   is retried or marked lost (background-tasks.md, "Failures"). With many threads
   (`*_CONCURRENCY`) raise the limit.
 - Flower is `127.0.0.1:5555` with basic auth (`FLOWER_USER` / `FLOWER_PASSWORD`); outside only through `tcloud-nginx` with `FLOWER_DOMAIN` and an IP allowlist `FLOWER_ALLOW`.
-  Flower gets neither `.env` nor volumes: compose passes it only `RABBITMQ_USER`, `RABBITMQ_PASSWORD`,
-  `FLOWER_USER`, `FLOWER_PASSWORD`, and it runs as `celery --broker=amqp://… flower` without `--app`: the tcloud
+  `tcloud-nginx` reaches it over the dedicated network `tcloud-flower` (created here, only `flower` is on it), so the edge
+  never joins `tcloud_default`. Flower gets neither `.env` nor volumes: compose passes it only `CELERY_BROKER_URL`
+  (built from `RABBITMQ_USER` / `RABBITMQ_PASSWORD`) and `FLOWER_BASIC_AUTH` (`FLOWER_USER:FLOWER_PASSWORD`), which
+  Celery and Flower read from the environment, so no password is in the process arguments (`ps` on the host,
+  `docker inspect` `Args`); the command is `celery flower --port=5555` without `--app`: the tcloud
   app (and its settings with `APP_*`, `POSTGRES_*`, `TELEGRAM_*`) is not imported. Workers, tasks and `inspect` are visible
   through events and pidbox; task names come in the events. The RabbitMQ password must be URL-safe (`make env` generates
   such a one), the vhost is `/`.
@@ -83,7 +96,70 @@ the volume was deleted or the session was terminated in Telegram. Without sign-i
   2 GiB of space in the container plus the unpacked archive contents (up to `MaxScanSize`). There are never more concurrent checks than
   `worker-prepare` threads (`UPLOAD_PREPARE_CONCURRENCY` × replicas). Checking 2 GiB takes minutes; the client waits for the answer
   up to `CLAMAV_TIMEOUT` (1860 s).
-- The Postgres password is set when the `pgdata` volume is first created; changing it in `.env` later means recreating the volume.
+- The Postgres owner password (`POSTGRES_PASSWORD`) is set when the `pgdata` volume is first created; changing it in `.env` later
+  means `ALTER ROLE` by hand (or recreating the volume). The app role password (`POSTGRES_APP_PASSWORD`) can change any
+  time: `migrate` sets it on every start.
+
+## Least privilege and container hardening
+
+| Service | Credentials it gets | Rights |
+|---|---|---|
+| `migrate` | Postgres owner `POSTGRES_USER` (the image superuser, owns the schema) | DDL: `alembic upgrade head`, then creates/updates `POSTGRES_APP_USER` |
+| `app`, workers | Postgres `POSTGRES_APP_USER` (default `tcloud_app`), Redis `REDIS_APP_USER`, RabbitMQ `RABBITMQ_USER` | Postgres: `CONNECT`, `USAGE` on `public`, `SELECT/INSERT/UPDATE/DELETE` on all tables, `USAGE/SELECT` on sequences; no DDL, no `TRUNCATE`, not a superuser. Redis: keys `tcloud:*` only, every command except `@dangerous` (`FLUSHALL`, `FLUSHDB`, `CONFIG`, `KEYS`, `DEBUG`, `SHUTDOWN`, `ACL`, `MONITOR`, `INFO`, …), no Pub/Sub channels |
+| `flower` | RabbitMQ `RABBITMQ_USER` | the broker only |
+
+- Compose overrides `POSTGRES_USER`/`POSTGRES_PASSWORD` and `REDIS_USER`/`REDIS_PASSWORD` for `app` and the workers, so the
+  owner and the Redis `default` passwords from `.env` never reach those containers.
+- The app role is managed by `src/infrastructure/database/roles.py` (`grant_app_role`): `CREATE ROLE` or `ALTER ROLE … PASSWORD`,
+  then the grants, in one transaction, on every `migrate` run (a new table from a new migration is granted right away).
+  `POSTGRES_APP_USER` must differ from `POSTGRES_USER` and have a password, otherwise `migrate` fails.
+- Redis users come from an ACL file written to `/tmp` (tmpfs) by the service command from `REDIS_PASSWORD` (user `default`,
+  all commands: the healthcheck and maintenance with `REDISCLI_AUTH`) and `REDIS_APP_USER` / `REDIS_APP_PASSWORD`. The
+  server now starts through the image entrypoint, so it runs as `redis`, not root. The API test suite runs against the same
+  ACL (`tests/fixtures/infrastructure.py`, `REDIS_APP_ACL`).
+- RabbitMQ: the only user is `RABBITMQ_USER`, created on the first start with no tags (`-rabbit default_user_tags []`):
+  not an administrator, full rights only on the vhost `/`. There is no `guest` (the image creates it only when no default
+  user is set). Administer the broker with `docker compose -f docker-compose.prod.yml exec -u rabbitmq rabbitmq rabbitmqctl …`
+  (as `rabbitmq`: the Erlang cookie is readable only by that user once capabilities are dropped).
+- Every service has `cap_drop: [ALL]` and `no-new-privileges`. The app image needs no capabilities. Postgres, Redis,
+  RabbitMQ and ClamAV start as root, fix the ownership of their data volume and drop to their own user, so they get back
+  only `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID` (Redis also `SETPCAP` for `setpriv --bounding-set`).
+- Every service has a read-only root filesystem; writable paths are the volumes plus tmpfs: `/tmp` everywhere,
+  `/var/run/postgresql` for Postgres, `/run` and `/var/log/clamav` for ClamAV.
+
+## Upgrading an existing server to the hardened compose
+
+Order matters only for the frontend and the edge (step 5). Steps on the server:
+
+1. `cd tcloud-backend && git pull` (or copy the new `docker-compose.prod.yml`, `Makefile`, `scripts/`, `.env.example`).
+2. `make env`: appends the new secrets `POSTGRES_APP_PASSWORD` and `REDIS_APP_PASSWORD` to `.env` (existing values are kept).
+   Optionally add `POSTGRES_APP_USER=tcloud_app` and `REDIS_APP_USER=tcloud_app` (these are the compose defaults).
+3. RabbitMQ: drop the administrator tag of the existing user and make sure there is no `guest`:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml exec rabbitmq rabbitmqctl set_user_tags tcloud
+   docker compose -f docker-compose.prod.yml exec rabbitmq rabbitmqctl list_users      # only tcloud, tags []
+   docker compose -f docker-compose.prod.yml exec rabbitmq rabbitmqctl delete_user guest # only if it is listed
+   ```
+
+   (run before step 4, while the old container still has its capabilities; use your `RABBITMQ_USER` if it is not `tcloud`).
+4. `make up`: pulls, runs `migrate` (migrations + the app role), recreates `app`, the workers, Redis (ACL), Flower (new
+   network `tcloud-flower`) and the datastores with the new hardening. Check: `docker compose -f docker-compose.prod.yml ps`
+   (`migrate` exited 0, the rest healthy/running), `docker compose -f docker-compose.prod.yml logs migrate | grep "app role"`,
+   and `GET /api/health` signed in as root shows `db`, `redis`, `queue` true.
+5. Frontend and edge together (the frontend now listens on 8080 and the edge proxies to `tcloud-frontend:8080`; an old
+   edge with a new frontend, or the other way round, answers 502): `cd ../tcloud-frontend && git pull && make up && cd ../tcloud-nginx && git pull && make up`.
+   Use frontend and edge releases that both contain the change (pinned `FRONTEND_VERSION` / `NGINX_VERSION`).
+   If Flower is published (`FLOWER_DOMAIN`), the new edge joins `tcloud-flower` instead of `tcloud_default`; remove
+   `BACKEND_NETWORK` from `tcloud-nginx/.env`.
+6. Port 8000 is no longer published: replace any host-side `curl 127.0.0.1:8000` (monitoring, scripts) by the public
+   `https://<domain>/api/health` or `docker compose exec` (above).
+7. Webhook receivers must verify the new signature over `{X-Tcloud-Timestamp}.{body}` (background-tasks.md,
+   "Verifying the signature") before this release is deployed, otherwise they reject every webhook.
+
+Rollback: the previous compose still works with the new `.env` (it ignores the new variables); the app role and the
+Redis ACL file are harmless to an older release. After `pg_restore` of a dump run `make up` (or
+`docker compose -f docker-compose.prod.yml up migrate`) again so the grants are applied to the restored tables.
 - Request body size at the proxy: a plain `POST /api/uploads` carries the whole file, so the frontend nginx has
   `client_max_body_size 0` and `proxy_request_buffering off` for `/api/` (the other endpoints are fine with 1 MiB: the API itself cuts bodies
   above `APP_MAX_BODY_SIZE`, security.md). If the proxy limits the body (your own nginx, a CDN with

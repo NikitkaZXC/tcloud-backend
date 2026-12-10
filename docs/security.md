@@ -296,12 +296,21 @@ works until it expires or is revoked, so revoke links that should stop working.
   on decompressed bytes anyway.
 - At most 5 redirects, each checked again. Proxies from the environment are ignored.
 - Timeouts, a hard size limit while reading.
-- A webhook is signed with the user's key: `X-Tcloud-Signature: sha256=HMAC(HKDF(APP_SECRET_KEY, "tcloud-webhook:{user_id}"), body)`,
-  the owner is in `X-Tcloud-User`; the key is at `GET /api/account/webhook-secret` (background-tasks.md, "Verifying the signature").
+- A webhook is signed with the user's key: `X-Tcloud-Signature: sha256=HMAC(HKDF(APP_SECRET_KEY, "tcloud-webhook:{user_id}"), "{timestamp}." + body)`,
+  `X-Tcloud-Timestamp` is the send time (Unix seconds, fresh on every attempt), the owner is in `X-Tcloud-User`; the key is at
+  `GET /api/account/webhook-secret`. Receivers reject timestamps more than 5 min away and repeated signatures
+  (background-tasks.md, "Verifying the signature").
 
 ## Container and secrets
 
 - The app runs as `appuser` (uid 1000), read-only rootfs, writes go only to the volumes `session`, `tmp` and the tmpfs `/tmp`.
+  Every prod service drops all capabilities (datastores get back only what their entrypoint needs) and has
+  `no-new-privileges`; images are pinned by digest (deployment.md, "Least privilege and container hardening").
+- Least privilege: the app connects to Postgres as a DML-only role (migrations run as the owner in the one-shot `migrate`),
+  to Redis as an ACL user limited to `tcloud:*` without `@dangerous` commands, to RabbitMQ as a user without tags on vhost `/`.
+  A SQL injection could not run DDL or `COPY … TO PROGRAM`, a Redis compromise of the app could not `FLUSHALL` or `CONFIG SET`.
+- Port 8000 is not published in prod, so host-local processes cannot reach the API with a forged `X-Forwarded-For`
+  through the bridge gateway (it is inside `FORWARDED_ALLOW_IPS`); a manual `ssh -L` to the container address still can, keep it for debugging only.
 - `.env` and Telegram session files are not committed and do not get into the image (`.dockerignore`: `.env*`, `data/`, `*.session*`);
   `make env` sets `.env` to mode `0600`. Every session file is as good as the account password: mode `0600`,
   sign-in and sign-out only through `/api/telegram` and only for root, the 2FA password is never logged or stored (flows/auth.md).
@@ -312,6 +321,7 @@ works until it expires or is revoked, so revoke links that should stop working.
   the API and workers do not start (`src/config/models/app.py`, `root.py`). `make env` generates both with a margin
   (43 and 24 characters). Values are hidden in settings validation errors (`hide_input_in_errors` in `src/config/base.py`).
 - RabbitMQ and Redis have no exposed ports and use passwords (`make env`); Redis holds only task statuses, not files.
+  The Flower broker URL and basic auth are passed in the environment (`CELERY_BROKER_URL`, `FLOWER_BASIC_AUTH`), not in arguments.
 - Dependencies are locked in `uv.lock`, `pip-audit` runs in `make check`.
 - Files with `encrypt=false` and media (`send_as=media`) sit in the channels as plaintext, so the channels must be private (no username);
   this is checked when connecting from `.env`.

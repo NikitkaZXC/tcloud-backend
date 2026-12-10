@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import time
 import uuid
 
 import pytest
@@ -626,10 +627,13 @@ async def test_webhook_signed(client, storage, remote):
         expected = (
             "sha256="
             + hmac.new(
-                bytes.fromhex(secret["secret"]), body, hashlib.sha256
+                bytes.fromhex(secret["secret"]),
+                f"{headers['X-Tcloud-Timestamp']}.".encode() + body,
+                hashlib.sha256,
             ).hexdigest()
         )
         assert headers["X-Tcloud-Signature"] == expected
+        assert abs(int(headers["X-Tcloud-Timestamp"]) - time.time()) < 300
         assert headers["X-Tcloud-User"] == secret["user_id"]
         assert json.loads(body)["user_id"] == secret["user_id"]
 

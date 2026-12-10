@@ -487,14 +487,14 @@ flowchart LR
     file --> up
 ```
 - Flower is `http://127.0.0.1:5555`, login and password `FLOWER_USER` / `FLOWER_PASSWORD`: workers, tasks, queues. It is in
-  `docker-compose.prod.yml` and in `docker-compose.dev.yml` (profile `app`, in dev without variables `tcloud` / `tcloud`), locally `make flower`. In compose Flower runs without `--app`, only with `--broker` and
-  without `.env` (deployment.md).
+  `docker-compose.prod.yml` and in `docker-compose.dev.yml` (profile `app`, in dev without variables `tcloud` / `tcloud`), locally `make flower`. In compose Flower runs without `--app` and
+  without `.env`, the broker URL and basic auth come from `CELERY_BROKER_URL` and `FLOWER_BASIC_AUTH` (deployment.md).
 
 ## Webhooks
 
 On every stage change and at most once per `UPLOAD_WEBHOOK_INTERVAL` during progress the worker (and the API on cancel from a queue,
 the code is shared: `services/webhook.py`) sends a POST with the task body to `callback_url`.
-The signature is `X-Tcloud-Signature`, the task owner is `X-Tcloud-User` (below). On network errors and
+The signature is `X-Tcloud-Signature` over `X-Tcloud-Timestamp` and the body, the task owner is `X-Tcloud-User` (below). On network errors and
 5xx there are 3 retries. The address goes through the same check as URLs. A missing `callback_url` is taken from the `uploads.webhook_url` setting (flows/settings.md).
 
 Order: within a process at most one webhook per task is in flight (`webhook.notify`: a "new state available" slot
@@ -515,12 +515,38 @@ headers:
 | Header | Value |
 |---|---|
 | `X-Tcloud-User` | uuid of the task owner (the same as `user_id` in the body) |
-| `X-Tcloud-Signature` | `sha256=` + hex `HMAC-SHA256(key, raw request body)` |
+| `X-Tcloud-Timestamp` | send time, Unix seconds; new for every attempt (a retry is signed again) |
+| `X-Tcloud-Signature` | `sha256=` + hex `HMAC-SHA256(key, timestamp + "." + raw request body)` |
 
 The receiver fetches its key once: `GET /api/account/webhook-secret` → `{"user_id": uuid, "secret": "<64 hex>"}`
-(only one's own, with cookies or `X-API-Key`). Verification: `hmac.compare_digest(header, "sha256=" + HMAC(bytes.fromhex(secret),
-body).hexdigest())` over the raw body before parsing JSON, plus `X-Tcloud-User == user_id`. One user's key does not
-fit another user's webhooks, and `APP_SECRET_KEY` is never handed out.
+(only one's own, with cookies or `X-API-Key`). Verification, over the raw body before parsing JSON:
+
+1. `abs(now - int(X-Tcloud-Timestamp)) <= 300` (5 min skew; keep the receiver clock in NTP sync), otherwise reject.
+2. `hmac.compare_digest(X-Tcloud-Signature, "sha256=" + HMAC(bytes.fromhex(secret), f"{timestamp}.".encode() + body).hexdigest())`.
+3. `X-Tcloud-User == user_id`.
+4. Replay: remember accepted signatures for the skew window (a set with a 5 min TTL) and reject a repeat; the task state
+   itself is idempotent (compare `updated_at`, see "Order" above), so a duplicate that slipped through changes nothing.
+
+```python
+import hashlib, hmac, time
+
+def verify(headers, body: bytes, secret_hex: str, user_id: str, seen: set) -> bool:
+    ts = headers["X-Tcloud-Timestamp"]
+    if not ts.isdigit() or abs(time.time() - int(ts)) > 300:
+        return False
+    mac = hmac.new(bytes.fromhex(secret_hex), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
+    sig = headers["X-Tcloud-Signature"]
+    if not hmac.compare_digest(sig, f"sha256={mac}") or headers["X-Tcloud-User"] != user_id or sig in seen:
+        return False
+    seen.add(sig)
+    return True
+```
+
+One user's key does not fit another user's webhooks, and `APP_SECRET_KEY` is never handed out.
+
+**Breaking change** (hardening release): the signature used to cover only the body (`HMAC(key, body)`) and there was no
+timestamp, so a captured webhook could be replayed forever. Receivers must switch to `HMAC(key, timestamp + "." + body)`
+and check the skew; the old signature is no longer sent.
 
 **Change**: the signature used to be `HMAC(APP_SECRET_KEY, body)` with one key for everyone. Receivers must switch to
 the key from `/api/account/webhook-secret`; the old signature is no longer sent. Changing `APP_SECRET_KEY` changes the keys of all
@@ -533,8 +559,8 @@ sequenceDiagram
     participant U as User
     U->>W: GET /api/account/webhook-secret
     W-->>U: {user_id, secret = HKDF(APP_SECRET_KEY, "tcloud-webhook:" + user_id)}
-    W->>H: POST task body, X-Tcloud-User, X-Tcloud-Signature = sha256=HMAC(key, body)
-    H->>H: HMAC(secret, raw body) == signature, X-Tcloud-User == user_id
+    W->>H: POST task body, X-Tcloud-User, X-Tcloud-Timestamp = t, X-Tcloud-Signature = sha256=HMAC(key, t + "." + body)
+    H->>H: |now - t| <= 5 min, HMAC(secret, t + "." + raw body) == signature, not seen before, X-Tcloud-User == user_id
     H-->>W: 2xx (5xx and network: 3 retries, each with a fresh body)
     Note over W,H: one send per task at a time, events during it merge into one next send
 ```

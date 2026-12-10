@@ -115,14 +115,9 @@ services:
     volumes: []
     environment:
       RUN_MIGRATIONS: "0"
-      RABBITMQ_USER: ${RABBITMQ_USER:-tcloud}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:-tcloud}
-      FLOWER_USER: ${FLOWER_USER:-tcloud}
-      FLOWER_PASSWORD: ${FLOWER_PASSWORD:-tcloud}
-    command:
-      - sh
-      - -c
-      - exec celery --broker="amqp://$${RABBITMQ_USER}:$${RABBITMQ_PASSWORD}@rabbitmq:5672//" flower --port=5555 --basic-auth="$${FLOWER_USER}:$${FLOWER_PASSWORD}"
+      CELERY_BROKER_URL: amqp://${RABBITMQ_USER:-tcloud}:${RABBITMQ_PASSWORD:-tcloud}@rabbitmq:5672//
+      FLOWER_BASIC_AUTH: ${FLOWER_USER:-tcloud}:${FLOWER_PASSWORD:-tcloud}
+    command: ["celery", "flower", "--port=5555"]
     ports:
       - "127.0.0.1:5555:5555"
     depends_on:
