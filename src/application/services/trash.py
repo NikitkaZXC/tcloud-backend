@@ -44,8 +44,10 @@ from src.infrastructure.database.session import session_factory
 from src.infrastructure.enums import Permission
 from src.infrastructure.integrations import (
     TelegramFloodWaitError,
+    TelegramPausedError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
+    background,
 )
 from src.utilities.errors import TCloudError
 from src.utilities.parsers import check_segment, join_path
@@ -332,7 +334,11 @@ class TrashPurger:
             except TelegramFloodWaitError as error:
                 logger.warning("Trash purge: Telegram flood wait {} s", error.seconds)
                 await asyncio.sleep(error.seconds)
-            except TelegramUnavailableError, TelegramUnauthorizedError:
+            except (
+                TelegramUnavailableError,
+                TelegramUnauthorizedError,
+                TelegramPausedError,
+            ):
                 raise
             except TCloudError as error:
                 logger.warning(
@@ -344,6 +350,10 @@ class TrashPurger:
                 return
 
     async def purge(self) -> int:
+        with background():
+            return await self._purge()
+
+    async def _purge(self) -> int:
         purged = 0
         config = settings.telegram
         while self._runtime.telegram.authorized:
@@ -373,7 +383,11 @@ class TrashPurger:
             await asyncio.sleep(settings.telegram.TRASH_PURGE_INTERVAL)
             try:
                 await self.purge()
-            except (TelegramUnavailableError, TelegramUnauthorizedError) as error:
+            except (
+                TelegramUnavailableError,
+                TelegramUnauthorizedError,
+                TelegramPausedError,
+            ) as error:
                 logger.warning("Trash purge paused: {}", error.message)
             except Exception:
                 logger.exception("Trash purge failed")

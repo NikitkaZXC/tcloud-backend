@@ -448,3 +448,25 @@ async def test_empty_trash_per_storage_and_all(client, telegram, storage, make_u
     assert (await client.delete("/trash")).json() == {"entries": 1, "files": 1}
     assert await purge() == 2
     assert telegram.messages() == [] and await rows(TrashEntryDB) == 0
+
+
+async def test_purge_runs_as_background_and_stops_on_breaker(
+    client, telegram, storage, monkeypatch
+):
+    from src.infrastructure.integrations import TelegramPausedError
+    from src.infrastructure.integrations.telegram.guard import BACKGROUND
+
+    file = await stored(client, storage, "a.pdf")
+    await client.delete(f"/files/{file['uuid']}")
+    await expire_all()
+    flags = []
+
+    async def paused(chat_id, message_ids):
+        flags.append(BACKGROUND.get())
+        raise TelegramPausedError("paused")
+
+    monkeypatch.setattr(telegram, "delete", paused)
+    with pytest.raises(TelegramPausedError):
+        await purge()
+    assert flags == [True]
+    assert len(telegram.messages()) == 1 and await rows(TrashEntryDB) == 1

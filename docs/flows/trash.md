@@ -167,8 +167,9 @@ flowchart TD
   path. Queued entries disappear from `GET /api/trash` at once and are counted in `purging`, which is the progress of a
   large purge; `DELETE` returns how many entries and files were queued.
 - Slow on purpose (bulk deletes look suspicious to Telegram): small batches, a pause between them, one entry at a time, only
-  in the API process (one uvicorn process, so one purger). Every Telegram delete goes through `TelegramClient.delete`, so an
-  account-wide Telegram governor wrapping the client covers it too.
+  in the API process (one uvicorn process, so one purger). The purge runs under `with background():` (telegram-guard.md):
+  its deletes only take free slots of the account-wide `delete` pace at `rate / background_slowdown`, and an open circuit
+  breaker (`telegram_paused`) stops the run before the batch's rows are dropped, so nothing is left orphaned in Telegram.
 - Progress is durable: each batch is committed, a restart continues with the files still left.
 - Settings: `TELEGRAM_TRASH_PURGE_INTERVAL` (60 s), `TELEGRAM_TRASH_PURGE_BATCH` (50 files), `TELEGRAM_TRASH_PURGE_PAUSE` (3 s).
 
