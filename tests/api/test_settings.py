@@ -142,17 +142,22 @@ async def test_settings_in_me(client):
 
 async def test_dashboard_hidden(client):
     saved = await patch(
-        client, {"interface": {"dashboard_hidden": ["activity_map", "users"]}}
+        client,
+        {"interface": {"dashboard_hidden": ["activity_map", "telegram", "users"]}},
     )
-    assert saved["interface"]["dashboard_hidden"] == ["activity_map", "users"]
-    for hidden in (["nope"], ["users", "users"], ["users"] * 9, "users"):
+    assert saved["interface"]["dashboard_hidden"] == [
+        "activity_map",
+        "telegram",
+        "users",
+    ]
+    for hidden in (["nope"], ["users", "users"], ["users"] * 10, "users"):
         response = await client.patch(
             "/account/settings", json={"interface": {"dashboard_hidden": hidden}}
         )
         assert response.status_code == 422 and code(response) == "validation_error"
     assert (await client.get("/account/settings")).json()["interface"][
         "dashboard_hidden"
-    ] == ["activity_map", "users"]
+    ] == ["activity_map", "telegram", "users"]
 
 
 async def test_language_back_to_browser(client):
