@@ -9,6 +9,7 @@ from .share import ShareLinkDB
 from .storage import StorageDB
 from .trash import TrashEntryDB
 from .user import UserDB
+from .webdav import WebdavCredentialDB
 
 __all__ = [
     "ApiKeyDB",
@@ -22,4 +23,5 @@ __all__ = [
     "StorageDB",
     "TrashEntryDB",
     "UserDB",
+    "WebdavCredentialDB",
 ]

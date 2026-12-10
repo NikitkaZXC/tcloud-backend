@@ -14,6 +14,8 @@ from .trash import router as trash_router
 from .upload import router as upload_router
 from .upload import stream_router as upload_stream_router
 from .user import router as user_router
+from .webdav import dav_router
+from .webdav import router as webdav_router
 
 __all__ = [
     "auth_router",
@@ -32,4 +34,6 @@ __all__ = [
     "upload_router",
     "upload_stream_router",
     "user_router",
+    "dav_router",
+    "webdav_router",
 ]

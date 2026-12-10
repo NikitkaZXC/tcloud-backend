@@ -14,6 +14,7 @@ from src.api.middleware import (
     OriginCheckMiddleware,
     SecurityHeadersMiddleware,
 )
+from src.api.routes import dav_router
 from src.application.bootstrap.startup import prepare
 from src.application.services import AuthService, TaskSweeper, TrashPurger
 from src.config import settings
@@ -93,6 +94,7 @@ app.add_middleware(
     expose_headers=settings.app.EXPOSED_HEADERS,
 )
 app.include_router(routers)
+app.include_router(dav_router)
 register_exception_handlers(app)
 
 

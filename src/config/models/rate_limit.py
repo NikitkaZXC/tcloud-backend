@@ -43,3 +43,8 @@ class RateLimitSettings(BaseSettings):
     SHARE_UNLOCK_LINK_MAX_DELAY: int = 60
     SHARE_UNLOCK_IP_MAX_DELAY: int = 3600
     SHARE_LINK_STREAMS: int = 4
+    DAV_USER: RateLimitRule = RateLimitRule(limit=3000, window=60)
+    DAV_PASSWORD_USER: RateLimitRule = RateLimitRule(limit=60, window=600)
+    DAV_AUTH_FREE: int = 5
+    DAV_AUTH_IP_MAX_DELAY: int = 3600
+    DAV_AUTH_LOGIN_MAX_DELAY: int = 900

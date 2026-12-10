@@ -106,6 +106,10 @@ class TrashSettingsServiceRead(SettingsGroup):
     retention_days: Literal[1, 7, 30, 90] = 30
 
 
+class WebdavSettingsServiceRead(SettingsGroup):
+    max_uploads: int = Field(default=4, ge=1, le=64)
+
+
 class SettingsServiceRead(SettingsGroup):
     uploads: UploadSettingsServiceRead = Field(
         default_factory=UploadSettingsServiceRead
@@ -123,6 +127,7 @@ class SettingsServiceRead(SettingsGroup):
         default_factory=TorrentSettingsServiceRead
     )
     trash: TrashSettingsServiceRead = Field(default_factory=TrashSettingsServiceRead)
+    webdav: WebdavSettingsServiceRead = Field(default_factory=WebdavSettingsServiceRead)
 
     def merged(self, patch: "SettingsServiceRead") -> "SettingsServiceRead":
         stored = self.model_dump(mode="json", exclude_unset=True)

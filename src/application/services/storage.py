@@ -30,6 +30,7 @@ from src.application.services.access import (
     read_scopes,
     require_owner,
 )
+from src.application.services.drive import assign_name, issue_password
 from src.application.services.exposure import exposure, folder_mark
 from src.application.services.temp import temp_path, write_body
 from src.config import settings
@@ -110,6 +111,8 @@ class StorageService:
         )
         await self._runtime.store.forget_account()
         storage = await self._repo.create(chat_id, actor.user_id)
+        await assign_name(self._session, storage, data.name)
+        await issue_password(self._session, actor.user_id, storage.id)
         await self._session.commit()
         logger.info(
             "Storage {} created as channel {} by {}", storage.id, chat_id, actor.user_id

@@ -47,4 +47,5 @@ commit.** A new diagram is a ` ```mermaid ` block; before committing check that 
 | [flows/trash.md](flows/trash.md) | trash: soft delete (one entry per delete), owner's setting and retention, visibility, restore with conflicts (diagram), lost messages, slow purge (diagram) |
 | [flows/shares.md](flows/shares.md) | public share links: management API, modes, target binding, validity check (diagram), password unlock cookie, download and upload limits, close folder, who has access (listing marks, access panel), grant presets |
 | [flows/torrents.md](flows/torrents.md) | torrent downloads (`.torrent` or magnet) into a folder: flow (diagram), tasks, API and errors, limits, name sanitizing, aria2 isolation, deployment |
+| [flows/webdav.md](flows/webdav.md) | WebDAV drives per storage: why our own implementation, drive names, per-user passwords, rights and auth (diagram), methods, uploads through the pipeline (sequence), locks, OS junk, limits, proxy needs, how to connect Finder/Windows/davfs2/rclone |
 | [flows/uploads.md](flows/uploads.md) | upload from a device, from a URL, in batches; `send_as`, `on_conflict`, `encrypt`, progress, waiting and warning codes |

@@ -18,6 +18,7 @@ from src.api.routes import (
     upload_router,
     upload_stream_router,
     user_router,
+    webdav_router,
 )
 
 routers: APIRouter = APIRouter(prefix="/api")
@@ -42,3 +43,4 @@ routers.include_router(router=file_stream_router)
 routers.include_router(router=share_router, dependencies=limited)
 routers.include_router(router=invitation_router, dependencies=limited)
 routers.include_router(router=public_share_router)
+routers.include_router(router=webdav_router, dependencies=limited)

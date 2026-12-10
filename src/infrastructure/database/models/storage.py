@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import BigInteger, ForeignKey, Uuid
+from sqlalchemy import BigInteger, ForeignKey, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.infrastructure.database.base import Base
@@ -18,3 +18,4 @@ class StorageDB(PrimaryKeyMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     owner_id: Mapped[UUID | None] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
+    dav_name: Mapped[str | None] = mapped_column(Text, unique=True)

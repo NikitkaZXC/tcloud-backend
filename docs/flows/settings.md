@@ -122,7 +122,8 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
     "file_columns": {}
   },
   "telegram": {"chat_folder": true},
-  "trash": {"enabled": true, "retention_days": 30}
+  "trash": {"enabled": true, "retention_days": 30},
+  "webdav": {"max_uploads": 4}
 }
 ```
 
@@ -194,6 +195,12 @@ and meaning: flows/torrents.md "Limits": `max_size_mb` (0), `max_files` (1000, 1
 
 The **storage owner's** values apply to every delete in their storages, whoever deletes; storages without an owner use
 root's. A user who owns no storage stores them without effect.
+
+### `webdav`: WebDAV drives, counts only for root
+
+| Key | Values | Default | What |
+|---|---|---|---|
+| `max_uploads` | integer `1`…`64` | `4` | WebDAV upload bodies one user may stream at once; more answer `503 dav_busy` with `Retry-After: 10` (flows/webdav.md "Uploads"). Read from root's settings on every `PUT` |
 
 ## Errors
 

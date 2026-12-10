@@ -8,6 +8,7 @@ from .share import ShareRepository
 from .storage import StorageRepository
 from .trash import TrashRepository
 from .user import UserRepository
+from .webdav import WebdavRepository
 
 __all__ = [
     "ApiKeyRepository",
@@ -20,4 +21,5 @@ __all__ = [
     "StorageRepository",
     "TrashRepository",
     "UserRepository",
+    "WebdavRepository",
 ]

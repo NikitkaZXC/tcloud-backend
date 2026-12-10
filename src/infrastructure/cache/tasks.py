@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import re
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -34,6 +35,22 @@ return 1
 
 UNLOCK = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+REFRESH_DAV_LOCK = """
+local value = redis.call('GET', KEYS[1])
+if value and cjson.decode(value).token == ARGV[1] then
+    return redis.call('EXPIRE', KEYS[1], ARGV[2])
+end
+return 0
+"""
+
+DROP_DAV_LOCK = """
+local value = redis.call('GET', KEYS[1])
+if value and cjson.decode(value).token == ARGV[1] then
     return redis.call('DEL', KEYS[1])
 end
 return 0
@@ -349,7 +366,11 @@ class TaskStore:
         return bool(await self._redis.exists(self._key("path", path)))
 
     async def storage_busy(self, storage_id: UUID) -> bool:
-        pattern = self._key("path", f"tcloud/{storage_id}/*")
+        return await self.busy_below(f"tcloud/{storage_id}")
+
+    async def busy_below(self, path: str) -> bool:
+        escaped = re.sub(r"([*?\[\]\\])", r"\\\1", path)
+        pattern = self._key("path", f"{escaped}/*")
         async for _ in self._redis.scan_iter(match=pattern, count=1000):
             return True
         return False
@@ -634,11 +655,11 @@ class TaskStore:
             keep.cancel()
             await asyncio.shield(self._mark_activity(key, operation, ACTIVITY_TAIL))
 
-    async def take_share_slot(self, link_id: UUID | str, limit: int) -> str | None:
+    async def take_slot(self, scope: str, owner: UUID | str, limit: int) -> str | None:
         member = uuid4().hex
         taken = await self._run(
             TAKE_SLOT,
-            [self._key("share_streams", link_id)],
+            [self._key(scope, owner)],
             time.time(),
             limit,
             ACTIVITY_TTL,
@@ -646,19 +667,66 @@ class TaskStore:
         )
         return member if taken else None
 
-    async def drop_share_slot(self, link_id: UUID | str, member: str) -> None:
-        await self._redis.zrem(self._key("share_streams", link_id), member)
+    async def drop_slot(self, scope: str, owner: UUID | str, member: str) -> None:
+        await self._redis.zrem(self._key(scope, owner), member)
 
     @asynccontextmanager
-    async def share_slot(self, link_id: UUID | str, member: str) -> AsyncIterator[None]:
-        keep = asyncio.create_task(
-            self._keep_activity(self._key("share_streams", link_id), member)
-        )
+    async def slot(
+        self, scope: str, owner: UUID | str, member: str
+    ) -> AsyncIterator[None]:
+        keep = asyncio.create_task(self._keep_activity(self._key(scope, owner), member))
         try:
             yield
         finally:
             keep.cancel()
-            await asyncio.shield(self.drop_share_slot(link_id, member))
+            await asyncio.shield(self.drop_slot(scope, owner, member))
+
+    async def dav_pending(self, storage_id: UUID) -> dict[str, dict]:
+        rows = await self._redis.hgetall(self._key("dav_pending", storage_id))
+        return {path: json.loads(value) for path, value in rows.items()}
+
+    async def keep_dav_pending(self, storage_id: UUID, path: str, entry: dict) -> None:
+        key = self._key("dav_pending", storage_id)
+        async with self._redis.pipeline(transaction=True) as pipe:
+            pipe.hset(key, path, encode(entry))
+            pipe.expire(key, settings.upload.TASK_TTL)
+            await pipe.execute()
+
+    async def drop_dav_pending(self, storage_id: UUID, *paths: str) -> None:
+        if paths:
+            await self._redis.hdel(self._key("dav_pending", storage_id), *paths)
+
+    async def dav_lock(self, storage_id: UUID, path: str) -> dict | None:
+        value = await self._redis.get(self._key("dav_lock", storage_id, path))
+        return None if value is None else json.loads(value)
+
+    async def take_dav_lock(
+        self, storage_id: UUID, path: str, lock: dict, ttl: int
+    ) -> bool:
+        return bool(
+            await self._redis.set(
+                self._key("dav_lock", storage_id, path), encode(lock), nx=True, ex=ttl
+            )
+        )
+
+    async def refresh_dav_lock(
+        self, storage_id: UUID, path: str, token: str, ttl: int
+    ) -> bool:
+        return bool(
+            await self._run(
+                REFRESH_DAV_LOCK,
+                [self._key("dav_lock", storage_id, path)],
+                token,
+                ttl,
+            )
+        )
+
+    async def drop_dav_lock(self, storage_id: UUID, path: str, token: str) -> bool:
+        return bool(
+            await self._run(
+                DROP_DAV_LOCK, [self._key("dav_lock", storage_id, path)], token
+            )
+        )
 
     async def channel_infos(self, chat_ids: list[int]) -> dict[int, dict]:
         if not chat_ids:

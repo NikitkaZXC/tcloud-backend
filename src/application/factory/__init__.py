@@ -18,6 +18,7 @@ from .user import (
     get_service_user,
     get_service_user_auth,
 )
+from .webdav import get_service_webdav
 
 __all__ = [
     "get_runtime",
@@ -38,4 +39,5 @@ __all__ = [
     "get_service_upload",
     "get_service_user",
     "get_service_user_auth",
+    "get_service_webdav",
 ]

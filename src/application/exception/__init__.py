@@ -91,6 +91,17 @@ from .user import (
     UserPendingError,
     UserSessionNotFoundError,
 )
+from .webdav import (
+    WebdavAuthError,
+    WebdavBadRequestError,
+    WebdavBusyError,
+    WebdavConflictError,
+    WebdavExistsError,
+    WebdavLockedError,
+    WebdavOtherDriveError,
+    WebdavPendingError,
+    WebdavPreconditionError,
+)
 
 __all__ = [
     "TooManyTorrentsError",
@@ -170,4 +181,13 @@ __all__ = [
     "SharePasswordInvalidError",
     "SharePasswordRequiredError",
     "ShareQuotaError",
+    "WebdavAuthError",
+    "WebdavBadRequestError",
+    "WebdavBusyError",
+    "WebdavConflictError",
+    "WebdavExistsError",
+    "WebdavLockedError",
+    "WebdavOtherDriveError",
+    "WebdavPendingError",
+    "WebdavPreconditionError",
 ]

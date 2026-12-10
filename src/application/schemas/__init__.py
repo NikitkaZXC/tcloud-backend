@@ -115,6 +115,7 @@ from .user import (
     UserServiceUpdate,
     UserSessionServiceRead,
 )
+from .webdav import DrivePasswordServiceRead, DriveServiceRead
 
 __all__ = [
     "GuardActionServiceRead",
@@ -210,4 +211,6 @@ __all__ = [
     "ShareServiceRead",
     "ShareServiceUpdate",
     "ShareUploadServiceRead",
+    "DrivePasswordServiceRead",
+    "DriveServiceRead",
 ]

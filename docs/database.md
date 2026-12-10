@@ -27,6 +27,8 @@ erDiagram
     folders |o--o{ share_links : "folder_id, CASCADE"
     files |o--o{ share_links : "file_id, CASCADE"
     users ||--o{ share_links : "created_by, CASCADE"
+    users ||--o{ webdav_credentials : "user_id, CASCADE"
+    storages ||--o{ webdav_credentials : "storage_id, CASCADE"
     folders ||..o{ files : "logically folder_path = path, no FK"
     storages ||--o{ trash_entries : "storage_id, CASCADE"
     users |o--o{ trash_entries : "deleted_by, SET NULL"
@@ -99,6 +101,7 @@ erDiagram
         uuid id PK
         bigint tg_chat_id UK "title and photo only in Telegram"
         uuid owner_id FK "creator; NULL = admin-only"
+        text dav_name UK "WebDAV drive name, set once"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -159,6 +162,14 @@ erDiagram
         timestamptz created_at "deleted_at"
         timestamptz purge_at
     }
+    webdav_credentials {
+        uuid id PK
+        uuid user_id FK
+        uuid storage_id FK
+        bytea secret "AES-GCM with APP_ENCRYPTION_KEY"
+        timestamptz created_at
+        timestamptz updated_at
+    }
     file_parts {
         uuid file_id PK,FK
         int index PK
@@ -173,7 +184,7 @@ does not exist yet and survives its deletion, and files and folders are linked b
 
 | Table | What it stores | Indexes and why |
 |---|---|---|
-| `storages` | `id`, `tg_chat_id`, `owner_id` (the user who created it, `NULL` for storages created before `0016`, connected from `TELEGRAM_CHATS` or whose owner was deleted: only admins reach those; flows/storages.md "Owners"), dates. Title, description, photo live only in Telegram | `UNIQUE(tg_chat_id)`: a channel is connected once; `ix_storages_owner_id`: the owned storages of the actor on every request, the per-user storage cap and the global cap (count of storages joined to `users` with role `user`); FK `ON DELETE SET NULL` |
+| `storages` | `id`, `tg_chat_id`, `dav_name` (WebDAV drive name, a slug of the title assigned once, flows/webdav.md), `owner_id` (the user who created it, `NULL` for storages created before `0016`, connected from `TELEGRAM_CHATS` or whose owner was deleted: only admins reach those; flows/storages.md "Owners"), dates. Title, description, photo live only in Telegram | `UNIQUE(tg_chat_id)`: a channel is connected once; `UNIQUE(dav_name)`: the drive lookup on every WebDAV request and name clash checks; `ix_storages_owner_id`: the owned storages of the actor on every request, the per-user storage cap and the global cap (count of storages joined to `users` with role `user`); FK `ON DELETE SET NULL` |
 | `folders` | `storage_id`, `path` (`a/b/c`, without the root), `trash_id` (flows/trash.md) | partial `ux_folders_path UNIQUE(storage_id, path) WHERE trash_id IS NULL` (`0020`: a trashed folder does not block a new one with the same path); partial `ix_folders_trash (trash_id) WHERE trash_id IS NOT NULL`: restore and purge of an entry, FK cascade; `(storage_id, path text_pattern_ops)`: `LIKE 'a/%'` for child folders and recursive delete; GIN `pg_trgm` on `lower(path)`: folder search by name |
 | `users` | `login` (case-insensitive), argon2 `password_hash`, `role` (`root`/`admin`/`user`), `blocked`, `pending` (self-registered and not yet approved, flows/users.md "Registration"), `can_share` (may create and edit public share links; admins and root always may, flows/shares.md), `failed_logins`, `locked_until`, `last_login_at`, `settings` (JSONB, only keys the user set, `'{}'` means all defaults; flows/settings.md) | `ux_users_login_lower` `UNIQUE(lower(login))`: sign-in, registration and creation look logins up ignoring case, and `Bob`/`bob` cannot coexist; partial `ix_users_pending (created_at) WHERE pending`: the pending cap count and `GET /api/users?pending=true`; partial `UNIQUE(role) WHERE role = 'root'`: a single root |
 | `refresh_tokens` | `user_id`, HMAC `token_hash`, `access_jti`, user agent, IP, `signed_in_at`, `expires_at`, `revoked` | `UNIQUE(token_hash)`: lookup on refresh; `user_id`: a user's sessions, revoking all of them |
@@ -185,6 +196,7 @@ does not exist yet and survives its deletion, and files and folders are linked b
 
 | `trash_entries` | one row per delete action while the trash is on (flows/trash.md): `storage_id`, `kind` (`file`/`folder`), `path` (original path inside the storage), `size` and `files` at delete time, `deleted_by`, `created_at` (= deleted at), `purge_at` (deleted at + the storage owner's retention; set to `now()` by "delete forever" and "empty trash") | `ix_trash_entries_storage (storage_id, created_at)`: the list filtered by storage, newest first; `ix_trash_entries_created_at`: the list over all storages; `ix_trash_entries_purge_at`: the purge job's next expired entry and the hidden "purging" count; `ix_trash_entries_deleted_by`: a grantee's own entries and the `SET NULL` on user delete; `storage_id` `ON DELETE CASCADE`. `files.trash_id`/`folders.trash_id` reference it `ON DELETE CASCADE`, so dropping the entry removes what is left of it |
 | `share_links` | public links (flows/shares.md): target (`storage_id`, optional `folder_id` or `file_id`), `created_by`, SHA-256 `token_hash` (the token itself is never stored), `label`, mode `can_read`/`can_upload` (`CHECK` at least one; a file link cannot upload), argon2 `password_hash`, `expires_at`, `max_file_size`, `max_upload_bytes`/`uploaded_bytes` (the counter is changed by single conditional `UPDATE`s) | `UNIQUE(token_hash)`: the lookup on every public request; `ix_share_links_storage_id`: the storage's links and close of a whole storage; `ix_share_links_folder_id`, `ix_share_links_file_id`: FK cascades and close of a folder (`folder_id IN (folders below)`, `file_id IN (files below)`, via the `folders`/`files` prefix indexes); `ix_share_links_created_by`: "links I created" and the cascade on user delete |
+| `webdav_credentials` | the WebDAV drive password of a user for a storage (flows/webdav.md): `secret` = nonce + AES-256-GCM ciphertext under `APP_ENCRYPTION_KEY`, bound to `webdav:{user_id}:{storage_id}`; retrievable, never logged | `UNIQUE(user_id, storage_id)`: the lookup on every WebDAV request, the upsert on regenerate and the user's drive list (leading `user_id`); `ix_webdav_credentials_storage_id`: cascade delete with the storage; both FKs `ON DELETE CASCADE` |
 
 `_`, `%` and `\` are escaped before `LIKE` (`\` is forbidden in paths, so it is the escape character; a search string may contain it).
 The `pg_trgm` extension is created by migration `0006` (`CREATE EXTENSION IF NOT EXISTS`; `postgres:18` ships it as trusted,
@@ -223,6 +235,7 @@ Upload tasks are not stored in the DB: the queue is RabbitMQ, status and progres
 | `0018` | `users.can_share` (default `false`) |
 | `0019` | `grant_invitations` (flows/storages.md "Invitations") |
 | `0020` | `trash_entries`, `files.trash_id`, `folders.trash_id` with partial `ix_*_trash`; `UNIQUE(storage_id, folder_path, name)` and `UNIQUE(storage_id, path)` replaced by partial unique indexes `ux_files_path`/`ux_folders_path` `WHERE trash_id IS NULL` (flows/trash.md); the downgrade deletes trashed rows (their Telegram messages stay) |
+| `0021` | `storages.dav_name` (unique) and `webdav_credentials` (flows/webdav.md) |
 
 New revision: `uv run alembic revision --autogenerate -m "..."`. Existing files are never edited.
 `tests/integration/test_migrations.py` checks that the models match the migrations and that everything downgrades to `base` and back.

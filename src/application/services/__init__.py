@@ -18,6 +18,7 @@ from .trash import TrashPurger, TrashService
 from .upload import UploadService
 from .user import UserService
 from .user_auth import UserAuthService
+from .webdav import WebdavService
 
 __all__ = [
     "AccountService",
@@ -41,4 +42,5 @@ __all__ = [
     "UploadService",
     "UserAuthService",
     "UserService",
+    "WebdavService",
 ]

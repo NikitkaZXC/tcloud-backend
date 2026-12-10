@@ -5,8 +5,10 @@ from .encryption import (
     cipher_span,
     decrypt,
     encrypt_file,
+    open_secret,
     part_spans,
     seal,
+    seal_secret,
     unseal,
 )
 from .exception import (
@@ -50,7 +52,9 @@ __all__ = [
     "decrypt",
     "encrypt_file",
     "part_spans",
+    "open_secret",
     "seal",
+    "seal_secret",
     "unseal",
     "DUMMY_HASH",
     "JWTPayload",

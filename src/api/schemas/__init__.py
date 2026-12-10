@@ -100,6 +100,7 @@ from .user import (
     UserSessionResponse,
     UserUpdate,
 )
+from .webdav import DrivePasswordResponse, DriveResponse
 
 __all__ = [
     "TelegramGuardConfigUpdate",
@@ -188,4 +189,6 @@ __all__ = [
     "ShareUnlock",
     "ShareUpdate",
     "ShareUploadResponse",
+    "DrivePasswordResponse",
+    "DriveResponse",
 ]

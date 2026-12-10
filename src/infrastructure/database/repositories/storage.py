@@ -29,6 +29,17 @@ class StorageRepository:
             )
         )
 
+    async def get_by_dav_name(self, name: str) -> StorageDB | None:
+        return await self._session.scalar(
+            select(StorageDB).where(StorageDB.dav_name == name)
+        )
+
+    async def taken_dav_names(self, names: list[str]) -> set[str]:
+        result = await self._session.scalars(
+            select(StorageDB.dav_name).where(StorageDB.dav_name.in_(names))
+        )
+        return set(result.all())
+
     async def get_all(self) -> list[StorageDB]:
         result = await self._session.scalars(
             select(StorageDB).order_by(StorageDB.created_at, StorageDB.id)

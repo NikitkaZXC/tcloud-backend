@@ -1,10 +1,15 @@
 from uuid import UUID, uuid7
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, literal, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.infrastructure.database.models import FolderDB
+from src.infrastructure.database.models import (
+    FileDB,
+    FolderDB,
+    FolderGrantDB,
+    GrantInvitationDB,
+)
 from src.infrastructure.database.repositories.like import (
     escape_like,
     folder_and_below,
@@ -101,3 +106,17 @@ class FolderRepository:
             folder_and_below(FolderDB.path, path),
         )
         await self._session.execute(statement)
+
+    async def move_tree(self, storage_id: UUID, old: str, new: str) -> None:
+        for model, column in (
+            (FolderDB, FolderDB.path),
+            (FileDB, FileDB.folder_path),
+            (FolderGrantDB, FolderGrantDB.path),
+            (GrantInvitationDB, GrantInvitationDB.path),
+        ):
+            await self._session.execute(
+                update(model)
+                .where(model.storage_id == storage_id, folder_and_below(column, old))
+                .values({column.key: literal(new) + func.substr(column, len(old) + 1)})
+                .execution_options(synchronize_session=False)
+            )
