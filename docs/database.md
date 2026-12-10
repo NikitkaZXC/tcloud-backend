@@ -22,6 +22,10 @@ erDiagram
     files |o--o{ share_links : "file_id, CASCADE"
     users ||--o{ share_links : "created_by, CASCADE"
     folders ||..o{ files : "logically folder_path = path, no FK"
+    storages ||--o{ trash_entries : "storage_id, CASCADE"
+    users |o--o{ trash_entries : "deleted_by, SET NULL"
+    trash_entries |o--o{ files : "trash_id, CASCADE"
+    trash_entries |o--o{ folders : "trash_id, CASCADE"
 
     users {
         uuid id PK
@@ -96,6 +100,7 @@ erDiagram
         uuid id PK
         uuid storage_id FK
         text path "a/b/c; the root has no row"
+        uuid trash_id FK "NULL = live, else in the trash"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -115,6 +120,7 @@ erDiagram
         bigint tg_message_id
         bytea encryption_header "NULL = plaintext"
         bytea thumbnail "deferred, our preview"
+        uuid trash_id FK "NULL = live, else in the trash"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -136,6 +142,17 @@ erDiagram
         timestamptz created_at
         timestamptz updated_at
     }
+    trash_entries {
+        uuid id PK
+        uuid storage_id FK
+        text kind "file or folder"
+        text path "original path inside the storage"
+        bigint size "bytes at delete time"
+        int files "files at delete time"
+        uuid deleted_by FK
+        timestamptz created_at "deleted_at"
+        timestamptz purge_at
+    }
     file_parts {
         uuid file_id PK,FK
         int index PK
@@ -151,15 +168,16 @@ does not exist yet and survives its deletion, and files and folders are linked b
 | Table | What it stores | Indexes and why |
 |---|---|---|
 | `storages` | `id`, `tg_chat_id`, `owner_id` (the user who created it, `NULL` for storages created before `0016`, connected from `TELEGRAM_CHATS` or whose owner was deleted: only admins reach those; flows/storages.md "Owners"), dates. Title, description, photo live only in Telegram | `UNIQUE(tg_chat_id)`: a channel is connected once; `ix_storages_owner_id`: the owned storages of the actor on every request, the per-user storage cap and the global cap (count of storages joined to `users` with role `user`); FK `ON DELETE SET NULL` |
-| `folders` | `storage_id`, `path` (`a/b/c`, without the root) | `UNIQUE(storage_id, path)`; `(storage_id, path text_pattern_ops)`: `LIKE 'a/%'` for child folders and recursive delete; GIN `pg_trgm` on `lower(path)`: folder search by name |
+| `folders` | `storage_id`, `path` (`a/b/c`, without the root), `trash_id` (flows/trash.md) | partial `ux_folders_path UNIQUE(storage_id, path) WHERE trash_id IS NULL` (`0020`: a trashed folder does not block a new one with the same path); partial `ix_folders_trash (trash_id) WHERE trash_id IS NOT NULL`: restore and purge of an entry, FK cascade; `(storage_id, path text_pattern_ops)`: `LIKE 'a/%'` for child folders and recursive delete; GIN `pg_trgm` on `lower(path)`: folder search by name |
 | `users` | `login` (case-insensitive), argon2 `password_hash`, `role` (`root`/`admin`/`user`), `blocked`, `pending` (self-registered and not yet approved, flows/users.md "Registration"), `can_share` (may create and edit public share links; admins and root always may, flows/shares.md), `failed_logins`, `locked_until`, `last_login_at`, `settings` (JSONB, only keys the user set, `'{}'` means all defaults; flows/settings.md) | `ux_users_login_lower` `UNIQUE(lower(login))`: sign-in, registration and creation look logins up ignoring case, and `Bob`/`bob` cannot coexist; partial `ix_users_pending (created_at) WHERE pending`: the pending cap count and `GET /api/users?pending=true`; partial `UNIQUE(role) WHERE role = 'root'`: a single root |
 | `refresh_tokens` | `user_id`, HMAC `token_hash`, `access_jti`, user agent, IP, `signed_in_at`, `expires_at`, `revoked` | `UNIQUE(token_hash)`: lookup on refresh; `user_id`: a user's sessions, revoking all of them |
 | `api_keys` | `user_id`, `name`, HMAC `key_hash`, `last_used_at` | `UNIQUE(key_hash)`: `X-API-Key` check; `user_id`: key list |
 | `folder_grants` | `user_id`, `storage_id`, `path` (folder without the root, `''` is the whole storage), `recursive`, `can_read`, `can_upload`, `can_delete` | `UNIQUE(user_id, storage_id, path)`: one grant per folder, and the user's grants on every request; `storage_id`: cascade delete with the storage and the owner's grant list `GET /api/storages/{id}/grants` |
 | `grant_invitations` | `storage_id`, `path`, `login` (lowercased, as typed by the inviter), `user_id` (only when the login belonged to an active `user` at invite time), `invited_by`, `recursive`, `can_read`, `can_upload`, `can_delete`, `expires_at`, dates | `UNIQUE(storage_id, path, login)`: the upsert of a repeated invitation and the owner's list by storage; `ix_grant_invitations_user_id`: the invitee's list; `ix_grant_invitations_invited_by`: cascade delete with the inviter; all FKs `ON DELETE CASCADE` |
-| `files` | path (`folder_path` + `name`), size, MIME, type (`photo/video/audio/animation/document`), `sent_as`, dimensions, duration, `sha256`, `tg_message_id`, `encryption_header` (encryption header, `NULL` means the file is plaintext; security.md), `thumbnail` (our preview of an encrypted file, encrypted with its key; `NULL` for plaintext files, types without previews, generation errors and encrypted files uploaded before `0009` until `POST /api/files/previews/backfill` fills them; the column is `deferred`, listings do not read it; storage stats use `octet_length(thumbnail)`, which for a TOAST value is the size from the pointer without reading TOAST, so a separate size column is not needed) | `UNIQUE(storage_id, folder_path, name)`: one file per path; `(storage_id, folder_path text_pattern_ops)`: listing, folder sizes and subtree delete; `UNIQUE(storage_id, tg_message_id)`; `sha256`; search (flows/folders-and-files.md, "Search"): GIN `pg_trgm` on `lower(name)` for name substrings, `name` for name sort (listings), `name COLLATE tcloud_ru` / `name COLLATE tcloud_en` for search name sort in the interface language, `kind`, `mime` (and format grouping), `size`, `updated_at` for filters and sorts, `created_at` for the activity map window, partial `storage_id WHERE encryption_header IS NOT NULL` for the `encrypted` filter; partial `(kind, id) WHERE encryption_header IS NOT NULL AND thumbnail IS NULL` for preview backfill; partial `id WHERE thumbnail IS NOT NULL` for clearing all previews in batches (`DELETE /api/files/previews`); folder listing keyset indexes (`0013`): `(storage_id, folder_path, name COLLATE tcloud_ru|en, id)`, `(storage_id, folder_path, type COLLATE …, name COLLATE …, id)` (type is `coalesce(nullif(lower(substring(name, '\.([^.]*)$')), ''), kind)`), `(storage_id, folder_path, size|updated_at|created_at, id)` for `GET /api/folders` by each sort |
+| `files` | path (`folder_path` + `name`), size, MIME, type (`photo/video/audio/animation/document`), `sent_as`, dimensions, duration, `sha256`, `tg_message_id`, `encryption_header` (encryption header, `NULL` means the file is plaintext; security.md), `thumbnail` (our preview of an encrypted file, encrypted with its key; `NULL` for plaintext files, types without previews, generation errors and encrypted files uploaded before `0009` until `POST /api/files/previews/backfill` fills them; the column is `deferred`, listings do not read it; storage stats use `octet_length(thumbnail)`, which for a TOAST value is the size from the pointer without reading TOAST, so a separate size column is not needed), `trash_id` (`NULL` = live; set = the file is in that trash entry, every read path filters `trash_id IS NULL`, flows/trash.md) | partial `ux_files_path UNIQUE(storage_id, folder_path, name) WHERE trash_id IS NULL`: one live file per path (`0020`); partial `ix_files_trash (trash_id) WHERE trash_id IS NOT NULL`: an entry's files for restore, lost counts and purge batches; `(storage_id, folder_path text_pattern_ops)`: listing, folder sizes and subtree delete; `UNIQUE(storage_id, tg_message_id)`; `sha256`; search (flows/folders-and-files.md, "Search"): GIN `pg_trgm` on `lower(name)` for name substrings, `name` for name sort (listings), `name COLLATE tcloud_ru` / `name COLLATE tcloud_en` for search name sort in the interface language, `kind`, `mime` (and format grouping), `size`, `updated_at` for filters and sorts, `created_at` for the activity map window, partial `storage_id WHERE encryption_header IS NOT NULL` for the `encrypted` filter; partial `(kind, id) WHERE encryption_header IS NOT NULL AND thumbnail IS NULL` for preview backfill; partial `id WHERE thumbnail IS NOT NULL` for clearing all previews in batches (`DELETE /api/files/previews`); folder listing keyset indexes (`0013`): `(storage_id, folder_path, name COLLATE tcloud_ru|en, id)`, `(storage_id, folder_path, type COLLATE …, name COLLATE …, id)` (type is `coalesce(nullif(lower(substring(name, '\.([^.]*)$')), ''), kind)`), `(storage_id, folder_path, size|updated_at|created_at, id)` for `GET /api/folders` by each sort |
 | `file_parts` | parts of a file that did not fit into one Telegram message (flows/uploads.md, "Big files in parts"): `index` (0…), `tg_message_id`, `offset` and `size`, the part's place in the stored stream (ciphertext for encrypted files, the file itself for plaintext ones). Rows exist **only** for multi-part files; part 0 is the same `files.tg_message_id`; `files.size`/`sha256` describe the whole plaintext file, stats still count only `files` | `PRIMARY KEY(file_id, index)`: a file's parts in order (download, archive, delete); `ix_file_parts_message (tg_message_id)`: a Telegram message deletion event finds the file by any part (joined on `files.storage_id`; message ids are unique only within a channel, so there is no unique index on `tg_message_id`); `file_id` `ON DELETE CASCADE` |
 
+| `trash_entries` | one row per delete action while the trash is on (flows/trash.md): `storage_id`, `kind` (`file`/`folder`), `path` (original path inside the storage), `size` and `files` at delete time, `deleted_by`, `created_at` (= deleted at), `purge_at` (deleted at + the storage owner's retention; set to `now()` by "delete forever" and "empty trash") | `ix_trash_entries_storage (storage_id, created_at)`: the list filtered by storage, newest first; `ix_trash_entries_created_at`: the list over all storages; `ix_trash_entries_purge_at`: the purge job's next expired entry and the hidden "purging" count; `ix_trash_entries_deleted_by`: a grantee's own entries and the `SET NULL` on user delete; `storage_id` `ON DELETE CASCADE`. `files.trash_id`/`folders.trash_id` reference it `ON DELETE CASCADE`, so dropping the entry removes what is left of it |
 | `share_links` | public links (flows/shares.md): target (`storage_id`, optional `folder_id` or `file_id`), `created_by`, SHA-256 `token_hash` (the token itself is never stored), `label`, mode `can_read`/`can_upload` (`CHECK` at least one; a file link cannot upload), argon2 `password_hash`, `expires_at`, `max_file_size`, `max_upload_bytes`/`uploaded_bytes` (the counter is changed by single conditional `UPDATE`s) | `UNIQUE(token_hash)`: the lookup on every public request; `ix_share_links_storage_id`: the storage's links and close of a whole storage; `ix_share_links_folder_id`, `ix_share_links_file_id`: FK cascades and close of a folder (`folder_id IN (folders below)`, `file_id IN (files below)`, via the `folders`/`files` prefix indexes); `ix_share_links_created_by`: "links I created" and the cascade on user delete |
 
 `_`, `%` and `\` are escaped before `LIKE` (`\` is forbidden in paths, so it is the escape character; a search string may contain it).
@@ -198,6 +216,7 @@ Upload tasks are not stored in the DB: the queue is RabbitMQ, status and progres
 | `0017` | `share_links` with its indexes and checks (flows/shares.md) |
 | `0018` | `users.can_share` (default `false`) |
 | `0019` | `grant_invitations` (flows/storages.md "Invitations") |
+| `0020` | `trash_entries`, `files.trash_id`, `folders.trash_id` with partial `ix_*_trash`; `UNIQUE(storage_id, folder_path, name)` and `UNIQUE(storage_id, path)` replaced by partial unique indexes `ux_files_path`/`ux_folders_path` `WHERE trash_id IS NULL` (flows/trash.md); the downgrade deletes trashed rows (their Telegram messages stay) |
 
 New revision: `uv run alembic revision --autogenerate -m "..."`. Existing files are never edited.
 `tests/integration/test_migrations.py` checks that the models match the migrations and that everything downgrades to `base` and back.

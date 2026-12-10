@@ -38,6 +38,7 @@ from src.application.services.access import (
     visible,
 )
 from src.application.services.storage import StorageService
+from src.application.services.trash import move_file
 from src.infrastructure.background import AppRuntime, enqueue
 from src.infrastructure.cache import TaskStore
 from src.infrastructure.database.models import FileDB, FilePartDB
@@ -318,6 +319,8 @@ class FileService:
 
     async def delete(self, actor: Actor, file_id: UUID) -> None:
         file, chat_id = await self.get_db(actor, file_id, Permission.DELETE)
+        if await move_file(self._session, actor, file):
+            return
         parts = (await self._repo.get_parts([file.id])).get(file.id, [])
         messages = [message_id for message_id, _, _ in layout(file, parts)]
         async with self._runtime.store.active(file.storage_id, "write"):

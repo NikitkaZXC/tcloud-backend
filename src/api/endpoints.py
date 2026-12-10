@@ -13,6 +13,7 @@ from src.api.routes import (
     storage_router,
     system_router,
     telegram_router,
+    trash_router,
     upload_router,
     upload_stream_router,
     user_router,
@@ -31,6 +32,7 @@ routers.include_router(
 routers.include_router(router=settings_router, dependencies=limited)
 routers.include_router(router=storage_router, dependencies=limited)
 routers.include_router(router=folder_router, dependencies=limited)
+routers.include_router(router=trash_router, dependencies=limited)
 routers.include_router(router=upload_router, dependencies=limited)
 routers.include_router(router=upload_stream_router)
 routers.include_router(router=file_router, dependencies=limited)

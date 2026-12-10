@@ -33,7 +33,10 @@ from src.infrastructure.database.repositories.like import (
 def in_scope(
     scope: tuple[UUID, str] | None, scopes: list[tuple[UUID, str, bool]] | None
 ) -> list[ColumnElement[bool]]:
-    conditions = [readable(FileDB.storage_id, FileDB.folder_path, scopes)]
+    conditions = [
+        FileDB.trash_id.is_(None),
+        readable(FileDB.storage_id, FileDB.folder_path, scopes),
+    ]
     if scope:
         conditions.append(FileDB.storage_id == scope[0])
         if scope[1]:
@@ -91,7 +94,7 @@ class FileRepository:
         statement = (
             select(FileDB, StorageDB.tg_chat_id)
             .join(StorageDB)
-            .where(FileDB.id == file_id)
+            .where(FileDB.id == file_id, FileDB.trash_id.is_(None))
         )
         row = (await self._session.execute(statement)).first()
         return (row[0], row[1]) if row else None
@@ -104,7 +107,7 @@ class FileRepository:
         statement = (
             select(FileDB, StorageDB.tg_chat_id)
             .join(StorageDB)
-            .where(FileDB.id.in_(file_ids))
+            .where(FileDB.id.in_(file_ids), FileDB.trash_id.is_(None))
         )
         return {
             row[0].id: (row[0], row[1])
@@ -172,6 +175,7 @@ class FileRepository:
             FileDB.storage_id == storage_id,
             FileDB.folder_path == folder,
             FileDB.name == name,
+            FileDB.trash_id.is_(None),
         )
         return await self._session.scalar(statement)
 
@@ -241,7 +245,11 @@ class FileRepository:
                 FileDB.updated_at,
                 FileDB.created_at,
             )
-            conditions = [FileDB.storage_id == storage_id, FileDB.folder_path == folder]
+            conditions = [
+                FileDB.storage_id == storage_id,
+                FileDB.folder_path == folder,
+                FileDB.trash_id.is_(None),
+            ]
             branches.append(branch(1, keys, FileDB.id, FileDB, conditions))
         if not branches:
             return []
@@ -270,7 +278,7 @@ class FileRepository:
     async def get_below(self, storage_id: UUID, folder: str) -> list[FileDB]:
         statement = (
             select(FileDB)
-            .where(FileDB.storage_id == storage_id)
+            .where(FileDB.storage_id == storage_id, FileDB.trash_id.is_(None))
             .order_by(FileDB.folder_path, FileDB.name)
         )
         if folder:
@@ -293,6 +301,7 @@ class FileRepository:
             select(child, func.count(), func.coalesce(func.sum(FileDB.size), 0))
             .where(
                 FileDB.storage_id == storage_id,
+                FileDB.trash_id.is_(None),
                 readable(FileDB.storage_id, FileDB.folder_path, scopes),
             )
             .group_by(child)
@@ -428,6 +437,7 @@ class FileRepository:
     ) -> list[tuple[UUID, int]]:
         below = (
             FileDB.storage_id == storage_id,
+            FileDB.trash_id.is_(None),
             folder_and_below(FileDB.folder_path, folder),
         )
         statement = union_all(
@@ -439,6 +449,17 @@ class FileRepository:
         return [
             (row[0], row[1]) for row in (await self._session.execute(statement)).all()
         ]
+
+    async def messages_of(self, file_ids: list[UUID]) -> list[int]:
+        if not file_ids:
+            return []
+        statement = union_all(
+            select(FileDB.tg_message_id).where(FileDB.id.in_(file_ids)),
+            select(FilePartDB.tg_message_id).where(
+                FilePartDB.file_id.in_(file_ids), FilePartDB.index > 0
+            ),
+        )
+        return list((await self._session.execute(statement)).scalars().all())
 
     async def get_parts(self, file_ids: list[UUID]) -> dict[UUID, list[FilePartDB]]:
         parts: dict[UUID, list[FilePartDB]] = {}

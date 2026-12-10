@@ -144,7 +144,9 @@ async def test_single_part_file_has_no_part_rows(
     assert await parts_of(sessions, file["uuid"]) == []
 
 
-async def test_delete_removes_every_part(client, telegram, storage, small_parts):
+async def test_delete_removes_every_part(
+    client, telegram, storage, small_parts, no_trash
+):
     file = (await stored(client, storage, "a/big.bin", PLAIN, encrypt="false"))["file"]
     assert (await client.delete(f"/files/{file['uuid']}")).status_code == 204
     assert telegram.messages() == []

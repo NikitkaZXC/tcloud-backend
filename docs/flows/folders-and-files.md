@@ -11,7 +11,8 @@ has exactly one path. The storage root is `tcloud/{uuid}`.
 Folders exist only in the DB. They are created explicitly (`POST /api/folders`) or automatically together with their parents when a file is uploaded;
 existing ones are merged. `GET /api/folders?path=` returns the direct subfolders and files page by page ("Folder listing" below).
 `DELETE /api/folders?path=` is
-recursive: first the messages in Telegram (in batches of 100), then the DB rows. The root cannot be deleted.
+recursive. With the trash on (the storage owner's `trash` setting, default) the folder, its subfolders and files move to
+the trash as one entry and stay in Telegram until the purge (trash.md); with it off: first the messages in Telegram (in batches of 100), then the DB rows. The root cannot be deleted.
 
 ### Folder listing: pages, sorting, cursor
 
@@ -284,7 +285,7 @@ sequenceDiagram
 
   `replace` keeps the file UUID but changes `message_id`, so the `ETag` changes too; the browser keeps the preview in its cache
   for a day, to see a replacement sooner add `?v={updated_at}` from the metadata to the URL (the server ignores the parameter).
-- `DELETE /api/files/{uuid}`: the Telegram message and the DB row.
+- `DELETE /api/files/{uuid}`: with the trash on, moves the file to the trash (trash.md); with it off, the Telegram message and the DB row.
 - A message deleted by hand in Telegram drops the row too, see "Manual deletions in Telegram" below.
 - For a compressed photo (`send_as=media`) `size`, `width`, `height` are those of what Telegram stores; `sha256` is always of the original.
 

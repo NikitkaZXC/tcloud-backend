@@ -41,3 +41,15 @@ class ArchiveInProgressError(TCloudError):
     """Raised when the user already has an archive task that is not finished."""
 
     code = "archive_in_progress"
+
+
+class TrashEntryNotFoundError(TCloudError):
+    """Raised when a trash entry does not exist or is not visible to the caller."""
+
+    code = "trash_entry_not_found"
+
+
+class TrashItemLostError(TCloudError):
+    """Raised when restoring a trashed file whose Telegram message is gone."""
+
+    code = "trash_item_lost"

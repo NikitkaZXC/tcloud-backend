@@ -7,6 +7,7 @@ from src.application.services import (
     FolderService,
     StorageService,
     TaskService,
+    TrashService,
 )
 from src.infrastructure.background import AppRuntime
 from src.infrastructure.database.session import get_session
@@ -38,5 +39,15 @@ def get_service_file(
     storage_service: StorageService = Depends(get_service_storage),
 ) -> FileService:
     return FileService(
+        session=session, runtime=runtime, storage_service=storage_service
+    )
+
+
+def get_service_trash(
+    session: AsyncSession = Depends(get_session),
+    runtime: AppRuntime = Depends(get_runtime),
+    storage_service: StorageService = Depends(get_service_storage),
+) -> TrashService:
+    return TrashService(
         session=session, runtime=runtime, storage_service=storage_service
     )

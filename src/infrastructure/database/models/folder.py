@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import ForeignKey, Index, Text, UniqueConstraint, Uuid, func, text
+from sqlalchemy import ForeignKey, Index, Text, Uuid, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.infrastructure.database.base import Base
@@ -14,7 +14,18 @@ from src.infrastructure.database.mixins import (
 class FolderDB(PrimaryKeyMixin, CreatedAtMixin, UpdatedAtMixin, Base):
     __tablename__ = "folders"
     __table_args__ = (
-        UniqueConstraint("storage_id", "path"),
+        Index(
+            "ux_folders_path",
+            "storage_id",
+            "path",
+            unique=True,
+            postgresql_where=text("trash_id IS NULL"),
+        ),
+        Index(
+            "ix_folders_trash",
+            "trash_id",
+            postgresql_where=text("trash_id IS NOT NULL"),
+        ),
         Index(
             "ix_folders_prefix",
             "storage_id",
@@ -33,3 +44,6 @@ class FolderDB(PrimaryKeyMixin, CreatedAtMixin, UpdatedAtMixin, Base):
         Uuid, ForeignKey("storages.id", ondelete="CASCADE"), nullable=False
     )
     path: Mapped[str] = mapped_column(Text, nullable=False)
+    trash_id: Mapped[UUID | None] = mapped_column(
+        Uuid, ForeignKey("trash_entries.id", ondelete="CASCADE")
+    )

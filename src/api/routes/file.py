@@ -266,7 +266,7 @@ async def clear_previews(
     dependencies=[Depends(rate_limit_telegram_write)],
     path="/{file_id}",
     name="files:delete",
-    summary="Delete the file from Telegram and the database",
+    summary="Delete the file (to the trash when it is on)",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_file(

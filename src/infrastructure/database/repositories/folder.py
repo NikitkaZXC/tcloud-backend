@@ -18,7 +18,9 @@ class FolderRepository:
 
     async def get_by_path(self, storage_id: UUID, path: str) -> FolderDB | None:
         statement = select(FolderDB).where(
-            FolderDB.storage_id == storage_id, FolderDB.path == path
+            FolderDB.storage_id == storage_id,
+            FolderDB.path == path,
+            FolderDB.trash_id.is_(None),
         )
         return await self._session.scalar(statement)
 
@@ -26,7 +28,9 @@ class FolderRepository:
         if not path:
             return True
         statement = select(FolderDB.id).where(
-            FolderDB.storage_id == storage_id, FolderDB.path == path
+            FolderDB.storage_id == storage_id,
+            FolderDB.path == path,
+            FolderDB.trash_id.is_(None),
         )
         return bool(await self._session.scalar(statement))
 
@@ -52,6 +56,7 @@ class FolderRepository:
             select(FolderDB)
             .where(
                 FolderDB.storage_id == storage_id,
+                FolderDB.trash_id.is_(None),
                 FolderDB.path.like(prefix + "%", escape="\\"),
                 FolderDB.path.not_like(prefix + "%/%", escape="\\"),
             )
@@ -69,6 +74,7 @@ class FolderRepository:
         pattern = func.lower("%" + escape_like(query) + "%")
         name = func.regexp_replace(FolderDB.path, "^.*/", "")
         statement = select(FolderDB).where(
+            FolderDB.trash_id.is_(None),
             readable(FolderDB.storage_id, FolderDB.path, scopes),
             func.lower(FolderDB.path).like(pattern, escape="\\"),
             func.lower(name).like(pattern, escape="\\"),
@@ -90,6 +96,8 @@ class FolderRepository:
 
     async def delete_with_children(self, storage_id: UUID, path: str) -> None:
         statement = delete(FolderDB).where(
-            FolderDB.storage_id == storage_id, folder_and_below(FolderDB.path, path)
+            FolderDB.storage_id == storage_id,
+            FolderDB.trash_id.is_(None),
+            folder_and_below(FolderDB.path, path),
         )
         await self._session.execute(statement)

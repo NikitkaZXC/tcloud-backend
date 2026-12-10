@@ -52,6 +52,12 @@ from .system import (
     PublicHealthResponse,
     WebhookSecretResponse,
 )
+from .trash import (
+    TrashListParams,
+    TrashListResponse,
+    TrashPurgeResponse,
+    TrashRestoreResponse,
+)
 from .upload import (
     BATCH_MAX,
     BatchCreate,
@@ -114,6 +120,10 @@ __all__ = [
     "SelectionArchiveCreate",
     "SettingsResponse",
     "SettingsUpdate",
+    "TrashListParams",
+    "TrashListResponse",
+    "TrashPurgeResponse",
+    "TrashRestoreResponse",
     "HealthResponse",
     "PublicHealthResponse",
     "PasswordSignIn",

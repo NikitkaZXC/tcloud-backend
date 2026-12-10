@@ -138,7 +138,7 @@ async def test_compressed_photo_size_matches_the_downloaded_bytes(
         assert opened.read("images.jpeg") == data
 
 
-async def test_delete_file(client, telegram, photo):
+async def test_delete_file(client, telegram, photo, no_trash):
     assert (await client.delete(f"/files/{photo['uuid']}")).status_code == 204
     assert telegram.messages() == []
     assert (await client.get(f"/files/{photo['uuid']}")).status_code == 404
@@ -211,7 +211,7 @@ async def test_like_wildcards_in_names_are_literal(client, storage):
     ).status_code == 200
 
 
-async def test_delete_folder_recursive(client, telegram, storage):
+async def test_delete_folder_recursive(client, telegram, storage, no_trash):
     await upload(client, path(storage, "a/1.jpg"), make_image())
     await upload(client, path(storage, "a/b/2.jpg"), make_image())
     keep = (
@@ -220,7 +220,11 @@ async def test_delete_folder_recursive(client, telegram, storage):
         )
     )["file"]
     response = await client.delete("/folders", params={"path": path(storage, "a")})
-    assert response.json() == {"path": path(storage, "a"), "deleted_files": 2}
+    assert response.json() == {
+        "path": path(storage, "a"),
+        "deleted_files": 2,
+        "trash_id": None,
+    }
     assert [message["name"] for message in telegram.messages()] == ["3.jpg"]
     assert (
         await client.get("/folders", params={"path": path(storage, "a/b")})
@@ -409,7 +413,7 @@ async def test_message_media_is_cached_until_telegram_changes_it(
 
 
 async def test_deleting_through_tcloud_drops_cached_media(
-    client, storage, download_telegram, monkeypatch
+    client, storage, download_telegram, monkeypatch, no_trash
 ):
     file = (await upload(client, path(storage, "a.txt"), b"hello", encrypt="false"))[
         "file"

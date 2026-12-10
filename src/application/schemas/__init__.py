@@ -33,6 +33,7 @@ from .settings import (
     InterfaceSettingsServiceRead,
     SettingsServiceRead,
     TelegramSettingsServiceRead,
+    TrashSettingsServiceRead,
     UploadSettingsServiceRead,
 )
 from .share import (
@@ -78,6 +79,12 @@ from .task import (
     UploadSessionServiceRead,
     task_warning,
 )
+from .trash import (
+    TrashEntryServiceRead,
+    TrashListServiceRead,
+    TrashPurgeServiceRead,
+    TrashRestoreServiceRead,
+)
 from .user import (
     Actor,
     ApiKeyServiceRead,
@@ -114,6 +121,11 @@ __all__ = [
     "InterfaceSettingsServiceRead",
     "SettingsServiceRead",
     "TelegramSettingsServiceRead",
+    "TrashSettingsServiceRead",
+    "TrashEntryServiceRead",
+    "TrashListServiceRead",
+    "TrashPurgeServiceRead",
+    "TrashRestoreServiceRead",
     "UploadSettingsServiceRead",
     "BatchItemServiceRead",
     "BatchServiceRead",

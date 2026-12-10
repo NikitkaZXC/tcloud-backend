@@ -249,7 +249,7 @@ class ShareService:
             if target != storage_id:
                 raise StorageMismatchError("the path must be inside this storage")
         entries = []
-        for grant, login in await self._grants.get_by_storage(storage_id):
+        for grant, login in await self._grants.get_by_storage(storage_id, live=True):
             found = relation(grant.path, None, grant.recursive, folder)
             if found:
                 entries.append(

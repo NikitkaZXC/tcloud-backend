@@ -651,6 +651,7 @@ class UploadPipeline:
         values = dict(
             folder_path=folder,
             name=name,
+            trash_id=None,
             size=(
                 prepared["plain_size"]
                 if header

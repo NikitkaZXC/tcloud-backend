@@ -177,6 +177,14 @@ async def client(make_client) -> AsyncClient:
 
 
 @pytest.fixture
+async def no_trash(client: AsyncClient) -> None:
+    response = await client.patch(
+        "/account/settings", json={"trash": {"enabled": False}}
+    )
+    assert response.status_code == 200, response.text
+
+
+@pytest.fixture
 async def login_as(client: AsyncClient) -> AsyncIterator[Callable]:
     opened = []
 

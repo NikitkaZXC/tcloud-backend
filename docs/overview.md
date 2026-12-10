@@ -21,6 +21,7 @@ tcloud puts photos, videos, audio, GIFs and any other files into private Telegra
 - Encryption by default (AES-256-GCM, server key `APP_ENCRYPTION_KEY`) for every file except `send_as=media`; `encrypt=false` turns it off. Telegram holds only ciphertext.
 - Telegram sign-in through the API: QR or code, two-step verification, old tcloud sessions are revoked automatically.
 - A file deleted by hand in Telegram drops its DB row automatically (Telethon events, plus a check on download).
+- Trash: deleted files and folders stay restorable for the storage owner's retention (1/7/30/90 days, default 30, or off), then a slow background job deletes them from Telegram ([flows/trash.md](flows/trash.md)).
 - FastAPI, PostgreSQL, RabbitMQ, Redis, Celery, Python 3.14 (uv), everything in Docker.
 
 ## Glossary

@@ -121,7 +121,8 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
     "dashboard_hidden": [],
     "file_columns": {}
   },
-  "telegram": {"chat_folder": true}
+  "telegram": {"chat_folder": true},
+  "trash": {"enabled": true, "retention_days": 30}
 }
 ```
 
@@ -177,6 +178,16 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
 
 A `chat_folder` change by root syncs the folder at once; a Telegram error is logged, the setting is saved anyway.
 For admin and user the key is just stored.
+
+### `trash`: deletes in the storages the user owns (trash.md)
+
+| Key | Values | Default | What |
+|---|---|---|---|
+| `enabled` | `true`, `false` | `true` | deleted files and folders go to the trash; `false` deletes from Telegram at once |
+| `retention_days` | `1`, `7`, `30`, `90` | `30` | how long an entry stays before the purge (`purge_at` is fixed at delete time) |
+
+The **storage owner's** values apply to every delete in their storages, whoever deletes; storages without an owner use
+root's. A user who owns no storage stores them without effect.
 
 ## Errors
 

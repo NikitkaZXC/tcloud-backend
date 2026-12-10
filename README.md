@@ -11,7 +11,7 @@ Telegram user account (Telethon). Every file has its own UUID and a path `tcloud
 
 - Uploads from a device (whole or in resumable chunks), from a URL or in batches of up to 100 URLs. Priority queues, progress, cancel and webhooks.
 - Content-based type detection and ClamAV. AES-256-GCM encryption is on by default; files over the Telegram limit are stored in parts.
-- Folders, search, previews, archives (zip, 7z, tar.*), users with roles, folder grants and API keys.
+- Folders, search, previews, archives (zip, 7z, tar.*), a trash with restore and timed purge, users with roles, folder grants and API keys.
 
 All features are described in [docs/overview.md](docs/overview.md).
 
@@ -68,6 +68,7 @@ All endpoints are under `/api`. Auth is the `access` cookie or `X-API-Key`. The 
 | Share links | `POST\|GET /shares`, `GET /storages/{id}/shares`, `GET /storages/{id}/access`, `PATCH\|DELETE /shares/{id}`, `POST /shares/close`; public `/public/shares/{token}[/items\|/unlock\|/uploads\|/files/{id}/download\|thumb]` | links without an account to a storage, folder or file: view, drop box or both, password, expiry, limits |
 | Folders | `GET\|POST\|DELETE /folders?path=`, `POST /folders/archive[/selection]` | listing, create, delete, archive |
 | Files | `GET /files/{id}`, `/files/{id}/download`, `/files/{id}/thumb`, `/files/search`, `DELETE /files/{id}` | metadata, download with `Range`, previews, search |
+| Trash | `GET\|DELETE /trash`, `POST /trash/{id}/restore`, `DELETE /trash/{id}` | deleted files and folders, restore, delete forever, empty |
 | Uploads | `POST /uploads`, `/uploads/sessions`, `/uploads/from-url`, `/uploads/batch` | whole, chunked, from a URL, in batches |
 | Tasks | `GET /tasks[/{id}]`, `POST /tasks/{id}/cancel\|priority\|retry`, `GET /tasks/{id}/archive` | status, control, finished archive |
 | Settings | `GET\|PATCH\|DELETE /account/settings`, `GET /account`, `GET /account/webhook-secret` | user settings, Telegram account info, webhook signing key |

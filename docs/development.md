@@ -127,6 +127,7 @@ The template is `.env.example`, `make env` fills in the secrets. Validation erro
 | `TELEGRAM_SESSION`, `TELEGRAM_UPLOAD_SESSION`, `TELEGRAM_DOWNLOAD_SESSION` | `data/session/tcloud*` (compose: `/data/session/...`) | session files of `api`, `upload`, `download` |
 | `TELEGRAM_CHATS` | empty | existing channels connected as storages at startup |
 | `TELEGRAM_CONCURRENCY`, `TELEGRAM_UPLOAD_WORKERS`, `TELEGRAM_FLOOD_MAX_WAIT` | `2`, `4`, `3600` | `worker-telegram` threads (prod compose), parallel chunks, FloodWait limit |
+| `TELEGRAM_TRASH_PURGE_INTERVAL`, `TELEGRAM_TRASH_PURGE_BATCH`, `TELEGRAM_TRASH_PURGE_PAUSE` | `60`, `50`, `3.0` | trash purge: seconds between passes, files per Telegram delete batch, seconds between batches (flows/trash.md) |
 | `UPLOAD_DOWNLOAD_CONCURRENCY`, `UPLOAD_PREPARE_CONCURRENCY` | `4`, `4` | worker threads (prod compose only) |
 | `UPLOAD_TMP_DIR` | `data/tmp` (compose: `/data/tmp`) | shared volume for upload bodies and archives |
 | `UPLOAD_MAX_ACTIVE_TASKS`, `UPLOAD_MAX_FILES_ON_DISK` | `0`, `0` (unlimited) | limits on tasks and files in `tmp` |

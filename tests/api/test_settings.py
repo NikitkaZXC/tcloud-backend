@@ -42,6 +42,7 @@ DEFAULTS = {
         "file_columns": {},
     },
     "telegram": {"chat_folder": True},
+    "trash": {"enabled": True, "retention_days": 30},
 }
 
 
