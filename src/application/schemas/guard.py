@@ -1,4 +1,5 @@
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -18,6 +19,7 @@ class GuardActionServiceRead(BaseModel):
 class GuardBreakerServiceRead(BaseModel):
     open: bool
     reason: str | None = None
+    kind: str | None = None
     since: datetime | None = None
     until: datetime | None = None
 
@@ -26,6 +28,8 @@ class GuardFloodServiceRead(BaseModel):
     at: datetime
     seconds: int
     action: str
+    kind: str = "flood_wait"
+    origin: str | None = None
     background: bool
     paused: list[str]
 
@@ -41,21 +45,53 @@ class GuardCountsServiceRead(BaseModel):
     actions: dict[str, int]
 
 
+class GuardFloodCountsServiceRead(GuardCountsServiceRead):
+    kinds: dict[str, int] = {}
+
+
+class GuardLimitServiceRead(BaseModel):
+    count: int
+    wait_seconds: float = 0
+
+
+class GuardLimitUserServiceRead(BaseModel):
+    user_id: UUID
+    login: str | None = None
+    count: int
+    limits: dict[str, int]
+
+
+class GuardLimitsServiceRead(BaseModel):
+    total: int = 0
+    items: dict[str, GuardLimitServiceRead] = {}
+    users: list[GuardLimitUserServiceRead] = []
+
+
 class GuardWindowServiceRead(BaseModel):
     actions: dict[str, GuardUsageServiceRead]
     origins: dict[str, GuardCountsServiceRead]
-    flood_waits: GuardCountsServiceRead
+    flood_waits: GuardFloodCountsServiceRead
+    limits: GuardLimitsServiceRead
 
 
 class GuardStatsServiceRead(BaseModel):
     windows: dict[str, GuardWindowServiceRead]
     series: dict[str, list[int]]
+    limits_series: list[int]
+    limits_recent: dict[str, int]
+
+
+class GuardRestrictedServiceRead(BaseModel):
+    kind: str
+    action: str
+    at: datetime
 
 
 class GuardServiceRead(BaseModel):
     stats: GuardStatsServiceRead
     actions: dict[str, GuardActionServiceRead]
     breaker: GuardBreakerServiceRead
+    restricted: GuardRestrictedServiceRead | None = None
     floods: list[GuardFloodServiceRead]
     config: GuardConfig
 

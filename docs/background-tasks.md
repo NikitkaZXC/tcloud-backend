@@ -330,7 +330,7 @@ stateDiagram-v2
     cancelled --> queued: retry, URLs only
 ```
 
-`waiting` is why the task is standing right now. In Redis it is `{"reason", "until"?}`; the API returns `{reason, code, params, seconds}`,
+`waiting` is why the task is standing right now. In Redis it is `{"reason", "until"?}`; the API returns `{reason, code, params, seconds, until}`,
 where `code` is the part of `reason` before `:` and `params.queue` the part after it (`TaskService.render`). All waiting and warning codes
 with their parameters are in flows/uploads.md.
 
@@ -341,11 +341,13 @@ flowchart LR
     slots["disk_slots<br/>worker-download waits for a slot<br/>UPLOAD_MAX_FILES_ON_DISK"]
     retry["retry<br/>Telegram or ClamAV network,<br/>seconds until the retry"]
     flood["flood_wait<br/>shared guard pause in Redis<br/>every process"]
+    quota["send_quota<br/>parked in send_queue:{user}<br/>no worker held"]
     queue -- CLAIM --> work
     work -- "_handoff: next stage" --> queue
     work -- "_disk_slot" --> slots -- slot acquired --> work
     work -- "_retry" --> retry -- pause over --> work
     work -- "FloodWait > 60 s" --> flood -- pause over --> work
+    work -- "_handoff to uploads.telegram, quota spent" --> quota -- "SendQueue: quota frees" --> queue
 ```
 
 While a task waits for a worker, `waiting = {"reason": "queue:{queue}", "code": "queue", "params": {"queue": ...}}`
@@ -412,8 +414,11 @@ If the broker is unavailable, the pass is skipped.
 ## Failures
 
 - **FloodWait.** The Telegram guard (telegram-guard.md) records it in Redis as a pause of the action class for every process;
-  a short one (≤ 60 s) the client sleeps out and retries. If the wait is longer but not above `TELEGRAM_FLOOD_MAX_WAIT`,
-  uploads wait for the shared pause (`waiting.reason = flood_wait`). If it is longer still, the task fails with `retry_after`.
+  a short one (≤ 60 s) the client sleeps out and retries. A longer one makes uploads wait for the shared pause
+  (`waiting.reason = flood_wait`, `until`) however long it is, then they continue by themselves. `PEER_FLOOD`/`FROZEN_METHOD_INVALID`
+  (account restricted) fail the task with `telegram_restricted` (telegram-guard.md, "Account restrictions").
+- **Send quota.** Over the per-user quota a task is parked before `uploads.telegram` (`waiting.reason = send_quota`) without
+  holding a worker thread; `SendQueue` in the API hands it on later (flows/uploads.md, "Telegram send quota").
 - **Telegram and ClamAV network.** `UPLOAD_RETRIES` retries with a pause of `UPLOAD_RETRY_DELAY × 2^n` (`waiting.reason = retry`).
 - **The DB write failed** after sending: the Telegram message is deleted.
 - **An API restart** does not touch tasks: they are in RabbitMQ and Redis. Temp files older than `UPLOAD_LOCK_TTL` are deleted at

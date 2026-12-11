@@ -2,12 +2,12 @@ from uuid import UUID
 
 from loguru import logger
 
-from src.application.exception import DailyUploadLimitError, SendQuotaExceededError
+from src.application.exception import DailyUploadLimitError
 from src.application.schemas import Actor
 from src.config import settings
 from src.infrastructure.cache import RateLimitStore
 from src.infrastructure.enums import UserRole
-from src.infrastructure.integrations import TelegramGuard
+from src.infrastructure.integrations import Limit, TelegramGuard
 from src.infrastructure.limits import file_limit
 from src.infrastructure.security import cipher_size
 
@@ -48,24 +48,23 @@ def send_parts(size: int | None, encrypt: bool) -> int:
     return max(1, -(-stored // file_limit(False)))
 
 
-async def check_send(
-    limits: RateLimitStore,
-    actor: Actor,
-    public: bool = False,
-    parts: int = 1,
-    minute_parts: int | None = None,
-) -> None:
-    for scope, rule, hits in _send_hits(actor, public, parts, minute_parts):
-        count, retry_after = await limits.hit(
-            f"{scope}:user:{actor.user_id}", rule.limit, rule.window, False, hits
-        )
-        if count > rule.limit:
-            raise SendQuotaExceededError(
-                f"at most {rule.limit} Telegram messages per {rule.window} s",
-                retry_after=max(retry_after, 1),
-                limit=rule.limit,
-                window=rule.window,
+async def take_send(
+    limits: RateLimitStore, user_id: UUID | str, parts: int = 1, record: bool = True
+) -> int:
+    if not settings.rate_limit.ENABLED:
+        return 0
+    parts = max(parts, 1)
+    wait = await limits.take(
+        [
+            (f"{scope}:user:{user_id}", rule.limit, rule.window, min(parts, rule.limit))
+            for scope, rule in (
+                ("telegram_send_minute", settings.rate_limit.TELEGRAM_SEND_MINUTE_USER),
+                ("telegram_send_day", settings.rate_limit.TELEGRAM_SEND_DAY_USER),
             )
+        ],
+        record,
+    )
+    return max(wait, 1) if wait else 0
 
 
 async def record_send(
@@ -104,6 +103,7 @@ async def check_upload_volume(
         f"upload_bytes:user:{actor.user_id}", size or 0, limit, DAY
     )
     if not allowed:
+        await guard.limit_hit(Limit.DAILY_UPLOAD, actor.user_id)
         raise DailyUploadLimitError(
             f"at most {limit} bytes can be uploaded in 24 hours",
             retry_after=max(retry_after, 1),

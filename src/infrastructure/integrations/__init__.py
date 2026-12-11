@@ -11,7 +11,9 @@ from .telegram import (
     Authorization,
     ChannelCheckError,
     ChannelInfo,
+    Flood,
     GuardConfig,
+    Limit,
     Origin,
     SentFile,
     TelegramBusyError,
@@ -30,6 +32,7 @@ from .telegram import (
     TelegramPasswordNeededError,
     TelegramPausedError,
     TelegramPhoneInvalidError,
+    TelegramRestrictedError,
     TelegramSessionTooFreshError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
@@ -43,6 +46,9 @@ from .web import DownloadFailedError, DownloadTooLargeError, UnsafeUrlError
 
 __all__ = [
     "Action",
+    "Flood",
+    "Limit",
+    "TelegramRestrictedError",
     "GuardConfig",
     "TelegramGuard",
     "TelegramBusyError",

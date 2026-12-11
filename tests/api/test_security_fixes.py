@@ -186,6 +186,19 @@ async def test_public_uploads_count_against_the_send_quota_even_for_root(
     first = await anonymous.post(url, params={"name": "a.txt"}, content=b"a")
     assert first.status_code == 202, first.text
     second = await anonymous.post(url, params={"name": "b.txt"}, content=b"b")
-    assert second.status_code == 429 and code(second) == "send_quota_exceeded"
+    assert second.status_code == 202, second.text
     for name in ("c.txt", "d.txt"):
         assert (await upload(client, path(storage, name), b"x"))["status"] == "done"
+    store = main.app.state.runtime.store
+    parked = []
+    for _ in range(600):
+        users = await store.send_users()
+        parked = await store.send_parked(users[0]) if users else []
+        if parked:
+            break
+        await asyncio.sleep(0.05)
+    assert len(parked) == 1
+    task = (await client.get(f"/tasks/{parked[0]}")).json()
+    assert task["waiting"]["code"] == "send_quota"
+    cancelled = await client.post(f"/tasks/{parked[0]}/cancel")
+    assert cancelled.json()["status"] == "cancelled"

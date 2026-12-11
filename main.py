@@ -17,7 +17,12 @@ from src.api.middleware import (
 )
 from src.api.routes import dav_router
 from src.application.bootstrap.startup import prepare
-from src.application.services import AuthService, TaskSweeper, TrashPurger
+from src.application.services import (
+    AuthService,
+    SendQueue,
+    TaskSweeper,
+    TrashPurger,
+)
 from src.config import settings
 from src.infrastructure.background import AppRuntime
 from src.infrastructure.cache import (
@@ -67,6 +72,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         asyncio.create_task(auth.run_sweeper()),
         asyncio.create_task(auth.run_keepalive()),
         asyncio.create_task(TrashPurger(runtime).run()),
+        asyncio.create_task(SendQueue(runtime).run()),
     ]
     try:
         yield

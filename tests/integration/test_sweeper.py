@@ -254,3 +254,18 @@ async def test_cancelled_torrent_cancels_waiting_children(store, tmp_path):
     assert await cancel_task(store, parent, None) == "cancelled"
     assert (await store.get(child))["status"] == "cancelled"
     assert not await store.path_locked(f"tcloud/x/{child}.bin")
+
+
+async def test_tasks_waiting_for_the_send_quota_are_never_lost(
+    store, redis, sizes, tmp_path
+):
+    task_id, path, file = await active(store, redis, tmp_path, age=0)
+    await store.update(task_id, waiting={"reason": "send_quota", "until": 1})
+    old = (await store.get(task_id))["updated_at"]
+    moved = datetime.fromisoformat(old) - timedelta(seconds=6000)
+    await redis.hset(f"tcloud:task:{task_id}", "updated_at", encode(moved))
+    sweeper = TaskSweeper(store)
+    for _ in range(3):
+        assert await sweeper.sweep() == 0
+    assert (await store.get(task_id))["status"] == "queued"
+    assert await store.path_locked(path) and file.exists()

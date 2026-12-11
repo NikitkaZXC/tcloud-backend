@@ -12,6 +12,7 @@ class TaskWaitingServiceRead(BaseModel):
     code: str
     params: dict = {}
     seconds: int | None = None
+    until: datetime | None = None
 
 
 class TaskWarningServiceRead(BaseModel):

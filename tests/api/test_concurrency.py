@@ -78,15 +78,20 @@ async def test_flood_wait_pauses_and_resumes(client, telegram, storage):
     assert seen_wait and task["status"] == "done"
 
 
-async def test_long_flood_wait_fails(client, telegram, storage, monkeypatch):
-    monkeypatch.setattr(settings.telegram, "FLOOD_MAX_WAIT", 100)
-    telegram.flood = 300
-    task = await upload(client, path(storage, "a.jpg"), make_image())
-    assert task["error"] == {
-        "code": "flood_wait",
-        "message": "Telegram asks to wait 300 s",
-        "retry_after": 300,
-    }
+async def test_long_flood_wait_waits_instead_of_failing(client, telegram, storage):
+    telegram.flood_once = 7200
+    task_id = await start_upload(client, path(storage, "a.jpg"), make_image())
+    task = {}
+    for _ in range(500):
+        task = (await client.get(f"/tasks/{task_id}")).json()
+        if (task["waiting"] or {}).get("code") == "flood_wait":
+            break
+        await asyncio.sleep(0.02)
+    assert task["status"] == "running" and task["waiting"]["code"] == "flood_wait"
+    assert 7000 < task["waiting"]["seconds"] <= 7200 and task["waiting"]["until"]
+    cancelled = (await client.post(f"/tasks/{task_id}/cancel")).json()
+    assert cancelled["cancel_requested"]
+    assert (await wait_task(client, task_id))["status"] == "cancelled"
 
 
 async def test_network_error_retried(client, telegram, storage):

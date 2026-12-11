@@ -71,6 +71,8 @@ class TaskSweeper:
                         task_id, status=TaskStatus.FAILED, error=EXPIRED
                     )
                 continue
+            if waiting.get("reason") == "send_quota":
+                continue
             if not self._stale(task) or sizes.get(self._queue(task), 1):
                 continue
             if task_id not in self._suspects:

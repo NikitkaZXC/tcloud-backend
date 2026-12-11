@@ -20,7 +20,14 @@ async def test_dashboard_for_admins_controls_for_root(client, make_user):
     admin = await make_user("boss", "admin")
     user = await make_user("plain")
     status = (await admin.get("/telegram/guard")).json()
-    assert set(status) == {"stats", "actions", "breaker", "floods", "config"}
+    assert set(status) == {
+        "stats",
+        "actions",
+        "breaker",
+        "restricted",
+        "floods",
+        "config",
+    }
     assert set(status["stats"]["windows"]) == {"1", "30", "60"}
     assert status["stats"]["windows"]["60"]["actions"]["send"]["limit"] == 1200
     assert set(status["stats"]["windows"]["1"]["origins"]) >= {"api", "webdav"}
@@ -87,6 +94,14 @@ async def test_daily_upload_volume_limit(client, storage, make_user):
             content=b"z" * 1500,
         )
         assert response.status_code == 202
+    limits = (await client.get("/telegram/guard")).json()["stats"]["windows"]["1"][
+        "limits"
+    ]
+    assert limits["items"]["daily_upload"]["count"] == 2
+    assert limits["users"][0]["login"] == "heavy"
+    assert limits["users"][0]["limits"] == {"daily_upload": 2}
+    stats = (await client.get("/telegram/guard")).json()["stats"]
+    assert stats["limits_recent"]["daily_upload"] == 2
 
 
 async def test_send_quota_counts_estimated_parts(

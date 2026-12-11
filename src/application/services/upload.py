@@ -40,12 +40,11 @@ from src.application.schemas import (
 )
 from src.application.services.access import allowed, require_upload
 from src.application.services.quota import (
-    check_send,
     check_upload_volume,
     counts_volume,
-    record_send,
     record_upload_volume,
     send_parts,
+    send_rules,
 )
 from src.application.services.storage import StorageService, root_settings
 from src.application.services.task import TaskService
@@ -180,7 +179,7 @@ class UploadService:
         actor: Actor,
         data: UploadServiceCreate,
         batch_id: UUID | None,
-        check_send: bool = True,
+        check_volume: bool = True,
     ) -> tuple[dict, bool]:
         if not actor.is_admin:
             if data.skip_scan or data.allow_unscannable:
@@ -264,6 +263,7 @@ class UploadService:
                 "url": data.url,
                 "size": data.size,
                 "quota_parts": send_parts(data.size, encrypt),
+                "send_quota": bool(send_rules(actor, data.force_scan)),
                 "volume": counts_volume(actor, data.force_scan),
                 "limit": limit,
                 "readable": readable,
@@ -281,28 +281,28 @@ class UploadService:
             )
             await self._store.create(task)
             return task, False
-        if check_send:
-            await self._check_send(actor, task)
+        if check_volume:
+            await self._check_volume(actor, task)
         if not await self._store.lock_path(path, task["id"]):
             raise UploadInProgressError(f"{path} is already being uploaded")
         return task, True
 
-    async def _check_send(self, actor: Actor, task: dict) -> None:
+    async def _check_volume(self, actor: Actor, task: dict) -> None:
         params = task["params"]
-        public = params.get("force_scan", False)
-        limits = self._runtime.rate_limits
-        await check_send(limits, actor, public, params.get("quota_parts", 1))
         await check_upload_volume(
-            limits, self._runtime.guard, actor, params.get("size"), public
+            self._runtime.rate_limits,
+            self._runtime.guard,
+            actor,
+            params.get("size"),
+            params.get("force_scan", False),
         )
 
-    async def _record_send(self, actor: Actor, task: dict) -> None:
+    async def _record_volume(self, actor: Actor, task: dict) -> None:
         params = task["params"]
-        limits = self._runtime.rate_limits
-        public = params.get("force_scan", False)
-        await record_send(limits, actor, public, params.get("quota_parts", 1))
         if params.get("volume"):
-            await record_upload_volume(limits, actor.user_id, params.get("size"))
+            await record_upload_volume(
+                self._runtime.rate_limits, actor.user_id, params.get("size")
+            )
 
     async def _take_disk_slot(self, task: dict) -> None:
         if not await self._store.take_disk_slot(task["id"]):
@@ -323,7 +323,7 @@ class UploadService:
         except BaseException:
             await self._drop_upload(task)
             raise
-        await self._record_send(actor, task)
+        await self._record_volume(actor, task)
         return await self._tasks.get(task["id"], actor)
 
     async def upload(
@@ -548,7 +548,7 @@ class UploadService:
             await self._hold_url(actor, task)
             await self._store.create(task)
             await start_task(self._runtime, task, UploadQueue.DOWNLOAD, 0)
-            await self._record_send(actor, task)
+            await self._record_volume(actor, task)
         return await self._tasks.get(task["id"], actor)
 
     async def cancel(self, actor: Actor, task_id: UUID) -> TaskServiceRead:
@@ -588,7 +588,7 @@ class UploadService:
         if task["status"] not in (TaskStatus.FAILED, TaskStatus.CANCELLED):
             raise TaskNotRetryableError("only failed or cancelled tasks can be retried")
         await self._check_active()
-        await self._check_send(actor, task)
+        await self._check_volume(actor, task)
         if not await self._store.lock_path(task["path"], task_id):
             raise UploadInProgressError(f"{task['path']} is already being uploaded")
         await self._hold_url(actor, task)
@@ -614,7 +614,7 @@ class UploadService:
             committed=False,
         )
         await start_task(self._runtime, task, UploadQueue.DOWNLOAD, generation)
-        await self._record_send(actor, task)
+        await self._record_volume(actor, task)
         return await self._tasks.get(task_id, actor)
 
     async def create_batch(

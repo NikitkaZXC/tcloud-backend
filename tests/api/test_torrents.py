@@ -246,7 +246,9 @@ async def test_insufficient_disk(client, storage, monkeypatch):
     await client.delete(f"/uploads/torrents/{added['task']['id']}")
 
 
-async def test_daily_send_quota_counts_files(client, storage, make_user, monkeypatch):
+async def test_daily_send_quota_queues_extra_files(
+    client, storage, make_user, monkeypatch
+):
     from src.config import settings
 
     monkeypatch.setattr(settings.rate_limit.TELEGRAM_SEND_DAY_USER, "limit", 2)
@@ -255,18 +257,25 @@ async def test_daily_send_quota_counts_files(client, storage, make_user, monkeyp
         user, make_torrent("p", [(["a"], 1), (["b"], 1), (["c"], 1)])
     )
     response = await user.post(
-        f"/uploads/torrents/{three['task']['id']}/start", json={"path": path(storage)}
-    )
-    assert response.status_code == 429
-    assert response.json()["error"]["code"] == "send_quota_exceeded"
-    response = await user.post(
         f"/uploads/torrents/{three['task']['id']}/start",
-        json={"path": path(storage), "files": [1, 2], "encrypt": False},
+        json={"path": path(storage), "encrypt": False},
     )
     assert response.status_code == 202, response.text
+    kids = []
+    for _ in range(600):
+        kids = await children(user, three["task"]["id"])
+        states = [
+            "done" if kid["status"] == "done" else (kid["waiting"] or {}).get("code")
+            for kid in kids
+        ]
+        if sorted(states, key=str) == ["done", "done", "send_quota"]:
+            break
+        await asyncio.sleep(0.05)
+    assert sorted(states, key=str) == ["done", "done", "send_quota"]
+    monkeypatch.setattr(settings.rate_limit.TELEGRAM_SEND_DAY_USER, "limit", 10)
+    for kid in kids:
+        assert (await wait_task(user, kid["id"]))["status"] == "done"
     assert (await wait_task(user, three["task"]["id"]))["status"] == "done"
-    for child in await children(user, three["task"]["id"]):
-        await wait_task(user, child["id"])
 
 
 async def sent(user, scope: str) -> int:
@@ -278,17 +287,17 @@ async def sent(user, scope: str) -> int:
     return count - 1
 
 
-async def test_send_quota_one_per_start_minute_parts_per_day(storage, make_user):
+async def test_send_quota_counts_every_torrent_file(storage, make_user):
     user = await make_user("counted", "admin")
     added = await add_file(
         user, make_torrent("q", [(["a"], 1), (["b"], 1), (["c"], 1)])
     )
     await start(user, added["task"]["id"], path(storage, "q"))
-    assert await sent(user, "telegram_send_minute") == 1
-    assert await sent(user, "telegram_send_day") == 3
     assert (await wait_task(user, added["task"]["id"]))["status"] == "done"
     for child in await children(user, added["task"]["id"]):
         await wait_task(user, child["id"])
+    assert await sent(user, "telegram_send_minute") == 3
+    assert await sent(user, "telegram_send_day") == 3
 
 
 async def test_daily_upload_volume_counts_torrent_files(client, storage, make_user):

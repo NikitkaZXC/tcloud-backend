@@ -17,7 +17,12 @@ from src.application.schemas import SKIPPED, caption_token, task_warning
 from src.application.services.access import require_upload, visible
 from src.application.services.archive import build_archive
 from src.application.services.file import layout
-from src.application.services.quota import record_send, record_upload_volume
+from src.application.services.quota import (
+    record_send,
+    record_upload_volume,
+    take_send,
+)
+from src.application.services.send_queue import parked_waiting
 from src.application.services.storage import root_settings
 from src.application.services.temp import remove_task_files, temp_path
 from src.application.services.torrent_job import TorrentJob
@@ -43,10 +48,12 @@ from src.infrastructure.enums import (
 )
 from src.infrastructure.integrations import (
     Action,
+    Limit,
     Origin,
     ScannerUnavailableError,
     SentFile,
     TelegramFloodWaitError,
+    TelegramPausedError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
     UnscannableFileError,
@@ -202,6 +209,8 @@ class UploadPipeline:
         self, task: dict, queue: UploadQueue, stage: TaskStage, total: int | None
     ) -> None:
         await self._checkpoint(task)
+        if queue == UploadQueue.TELEGRAM and await self._park(task, stage, total):
+            return
         waiting = {"reason": f"queue:{queue}"}
         await self.stage(task, stage, total, waiting=waiting, step=queue.step)
         deadline = time.monotonic() + BROKER_WAIT
@@ -230,6 +239,33 @@ class UploadPipeline:
                 )
                 await self._wait(task, "broker", BROKER_RETRY)
                 await self._store.update(task["id"], waiting=waiting)
+
+    async def _park(self, task: dict, stage: TaskStage, total: int | None) -> bool:
+        params = task["params"]
+        if not params.get("send_quota"):
+            return False
+        user_id = task["user_id"]
+        behind = bool(await self._store.send_parked(user_id))
+        wait = await take_send(
+            self._runtime.rate_limits,
+            user_id,
+            params.get("quota_parts", 1),
+            record=not behind,
+        )
+        if not behind and not wait:
+            return False
+        await self._store.update(task["id"], status=TaskStatus.QUEUED)
+        await self.stage(
+            task,
+            stage,
+            total,
+            waiting=parked_waiting(wait),
+            step=UploadQueue.TELEGRAM.step,
+        )
+        await self._store.park_send(task["id"], user_id)
+        await self._runtime.guard.limit_hit(Limit.SEND_QUOTA, user_id)
+        logger.info("Task {} waits for the send quota of {}", task["id"], user_id)
+        return True
 
     async def _download(self, task: dict) -> None:
         params = task["params"]
@@ -553,12 +589,14 @@ class UploadPipeline:
                     task, lambda: telegram.send(**kwargs), TelegramUnavailableError
                 )
             except TelegramFloodWaitError as error:
-                if error.seconds > settings.telegram.FLOOD_MAX_WAIT:
-                    raise
                 if not await guard.paused(Action.SEND):
                     await guard.flood(Action.SEND, error.seconds)
                 logger.warning(
                     "Telegram flood wait {} s: all uploads paused", error.seconds
+                )
+            except TelegramPausedError as error:
+                await self._wait(
+                    task, "telegram_paused", error.extra.get("retry_after") or 60
                 )
 
     async def _send(self, task: dict) -> None:

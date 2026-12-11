@@ -23,6 +23,7 @@ from src.infrastructure.integrations.telegram.exception import (
     TelegramPasswordInvalidError,
     TelegramPasswordNeededError,
     TelegramPhoneInvalidError,
+    TelegramRestrictedError,
     TelegramSessionTooFreshError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
@@ -30,6 +31,7 @@ from src.infrastructure.integrations.telegram.exception import (
 from src.infrastructure.integrations.telegram.guard import (
     ORIGIN,
     Action,
+    Flood,
     TelegramGuard,
 )
 from src.infrastructure.integrations.telegram.schemas import (
@@ -75,15 +77,39 @@ TRANSIENT = (
     errors.FilePartMissingError,
 )
 
-FLOODS = (errors.FloodWaitError, errors.FloodPremiumWaitError)
+FLOODS = (errors.FloodError,)
+RESTRICTIONS = {
+    errors.PeerFloodError: Flood.PEER_FLOOD,
+    errors.FrozenMethodInvalidError: Flood.FROZEN,
+}
+RESTRICTED = tuple(RESTRICTIONS)
+WAIT_KINDS = {
+    errors.FloodWaitError: Flood.FLOOD_WAIT,
+    errors.FloodPremiumWaitError: Flood.PREMIUM_WAIT,
+    errors.SlowModeWaitError: Flood.SLOWMODE_WAIT,
+}
+DEFAULT_FLOOD_SECONDS = 60
+
+
+def flood_seconds(error: Exception) -> int:
+    return getattr(error, "seconds", None) or DEFAULT_FLOOD_SECONDS
+
+
+def flood_kind(error: Exception) -> Flood:
+    return WAIT_KINDS.get(type(error), Flood.OTHER_WAIT)
 
 
 @contextmanager
 def translated():
     try:
         yield
+    except RESTRICTED as error:
+        raise TelegramRestrictedError(
+            f"Telegram restricted the account: {RESTRICTIONS[type(error)]}",
+            kind=str(RESTRICTIONS[type(error)]),
+        ) from error
     except FLOODS as error:
-        raise TelegramFloodWaitError(error.seconds) from error
+        raise TelegramFloodWaitError(flood_seconds(error)) from error
     except TRANSIENT as error:
         raise TelegramUnavailableError(str(error) or type(error).__name__) from error
     except errors.SessionPasswordNeededError as error:
@@ -227,9 +253,13 @@ class TelegramClient:
             await self.guard.count(f"{ORIGIN.get()}:{action}")
             try:
                 return await call()
+            except RESTRICTED as error:
+                await self.guard.restricted(action, RESTRICTIONS[type(error)])
+                raise
             except FLOODS as error:
-                await self.guard.flood(action, error.seconds)
-                if error.seconds > FLOOD_SLEEP_THRESHOLD:
+                seconds = flood_seconds(error)
+                await self.guard.flood(action, seconds, flood_kind(error))
+                if seconds > FLOOD_SLEEP_THRESHOLD:
                     raise
 
     @asynccontextmanager
@@ -238,8 +268,13 @@ class TelegramClient:
             await self.guard.count(f"{ORIGIN.get()}:{Action.DOWNLOAD}")
             try:
                 yield renew
+            except RESTRICTED as error:
+                await self.guard.restricted(Action.DOWNLOAD, RESTRICTIONS[type(error)])
+                raise
             except FLOODS as error:
-                await self.guard.flood(Action.DOWNLOAD, error.seconds)
+                await self.guard.flood(
+                    Action.DOWNLOAD, flood_seconds(error), flood_kind(error)
+                )
                 raise
 
     async def ensure_connected(self) -> None:
@@ -532,7 +567,7 @@ class TelegramClient:
                     full = await self._paced(
                         Action.READ, lambda: self._full_channel(chat_id)
                     )
-                except FLOODS:
+                except (*FLOODS, *RESTRICTED):
                     raise
                 except (ValueError, errors.RPCError) as error:
                     logger.warning(

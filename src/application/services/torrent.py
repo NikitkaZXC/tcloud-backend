@@ -28,12 +28,9 @@ from src.application.schemas import (
 )
 from src.application.services.access import require
 from src.application.services.quota import (
-    check_send,
     check_upload_volume,
     counts_volume,
-    record_send,
     record_upload_volume,
-    send_parts,
 )
 from src.application.services.storage import root_settings
 from src.application.services.task import TaskService
@@ -57,7 +54,7 @@ from src.infrastructure.enums import (
     UploadQueue,
     UserRole,
 )
-from src.infrastructure.integrations import session_exists
+from src.infrastructure.integrations import Limit, session_exists
 from src.infrastructure.integrations.torrent import parse_magnet
 from src.utilities.errors import TCloudError
 from src.utilities.parsers import split_folder
@@ -97,12 +94,14 @@ class TorrentService:
             and actor.role != UserRole.ROOT
             and mine >= limits.max_per_user
         ):
+            await self._runtime.guard.limit_hit(Limit.TORRENTS, actor.user_id)
             raise TooManyTorrentsError(
                 f"you already have {mine} torrents in progress",
                 limit=limits.max_per_user,
             )
         running = await self._live(await self._store.active_ids())
         if limits.max_active and running >= limits.max_active:
+            await self._runtime.guard.limit_hit(Limit.TORRENTS, actor.user_id)
             raise TooManyTorrentsError(
                 f"{running} torrents are already in progress, try later",
                 limit=limits.max_active,
@@ -233,7 +232,7 @@ class TorrentService:
         self, actor: Actor, task: dict, item: dict, data: UploadServiceCreate
     ) -> tuple[dict, bool]:
         child, queued = await self._uploads._new_task(
-            actor, data, task["id"], check_send=False
+            actor, data, task["id"], check_volume=False
         )
         if queued:
             child.update(
@@ -281,12 +280,10 @@ class TorrentService:
         )
         encrypt = base.with_defaults(actor.settings.uploads).encrypt
         await self._runtime.disk.check(size * (2 if encrypt else 1))
-        parts = sum(send_parts(item["size"], encrypt) for item in chosen)
-        await check_send(self._runtime.rate_limits, actor, parts=parts, minute_parts=1)
         await check_upload_volume(
             self._runtime.rate_limits, self._runtime.guard, actor, size
         )
-        items, children, queued_size, largest, queued_parts = [], [], 0, 0, 0
+        items, children, queued_size, largest = [], [], 0, 0
         try:
             for item in chosen:
                 path = f"{data.path.rstrip('/')}/{item['path']}"
@@ -305,11 +302,8 @@ class TorrentService:
                     children.append([item["index"], str(child["id"])])
                     queued_size += item["size"]
                     largest = max(largest, item["size"])
-                    queued_parts += child["params"]["quota_parts"]
             if children:
-                await self._launch(
-                    actor, task, data, children, queued_size, largest, queued_parts
-                )
+                await self._launch(actor, task, data, children, queued_size, largest)
             else:
                 await self._store.update(
                     task_id,
@@ -353,7 +347,6 @@ class TorrentService:
         children: list,
         size: int,
         largest: int,
-        parts: int,
     ) -> None:
         encrypt = (await self._store.get(children[0][1]))["params"]["encrypt"]
         needed = size * (2 if encrypt else 1) + largest
@@ -397,7 +390,6 @@ class TorrentService:
             queue,
             generation,
         )
-        await record_send(self._runtime.rate_limits, actor, parts=parts, minute_parts=1)
         if counts_volume(actor):
             await record_upload_volume(self._runtime.rate_limits, actor.user_id, size)
         logger.info(

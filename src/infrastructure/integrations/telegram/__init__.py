@@ -14,17 +14,30 @@ from .exception import (
     TelegramPasswordNeededError,
     TelegramPausedError,
     TelegramPhoneInvalidError,
+    TelegramRestrictedError,
     TelegramSessionTooFreshError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
 )
 from .factory import create_login, create_telegram, session_exists
-from .guard import Action, GuardConfig, Origin, TelegramGuard, background, origin
+from .guard import (
+    Action,
+    Flood,
+    GuardConfig,
+    Limit,
+    Origin,
+    TelegramGuard,
+    background,
+    origin,
+)
 from .login import TelegramLogin
 from .schemas import Authorization, ChannelInfo, SentFile
 
 __all__ = [
     "Action",
+    "Flood",
+    "Limit",
+    "TelegramRestrictedError",
     "GuardConfig",
     "TelegramGuard",
     "TelegramBusyError",
