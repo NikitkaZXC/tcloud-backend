@@ -96,6 +96,7 @@
 | `STORAGE_CREATE_USER` | 5 / 3600 s | user | `POST /api/storages` (each one is a new Telegram channel; Telegram bans frequent channel creation) |
 | `ARCHIVE_USER` | 30 / 3600 s | user | `POST /api/folders/archive`, `/folders/archive/selection` |
 | `PREVIEWS_BACKFILL_USER` | 3 / 3600 s | user | `POST /api/files/previews/backfill` |
+| `TASK_CLEAR_USER` | 30 / 60 s | user | `DELETE /api/tasks` (clear finished tasks) |
 | `PREVIEWS_CLEAR_USER` | 3 / 3600 s | user | `DELETE /api/files/previews` |
 | `FILE_READ_USER` | 3000 / 60 s | user | `GET /api/files/{id}/download`, `/files/{id}/thumb`, `/tasks/{id}/archive`, instead of the shared rule, so that the grid of a big folder does not hit 429 |
 | `SHARE_IP` | 600 / 60 s | IP | every `/api/public/shares/{token}/*` route |

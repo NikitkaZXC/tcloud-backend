@@ -203,6 +203,7 @@ and `used` (bytes in the window). Details: telegram-guard.md, "Per-user limits o
 | `POST /api/tasks/{id}/cancel` | cancel at any step: from the queue at once, while running within ~1 s, the result is `cancelled`, temp files and an unconfirmed Telegram message are deleted; `409 task_finished` for finished ones (background-tasks.md, "Cancel") |
 | `POST /api/tasks/{id}/priority {"priority": "high"}` | a new priority for a task waiting in a queue; otherwise `409 task_not_queued` |
 | `POST /api/tasks/{id}/retry` | retry of a failed or cancelled URL upload; for a device upload `409 task_not_retryable` |
+| `DELETE /api/tasks?status=failed&status=cancelled&status=done[&all_users=true]` | remove own finished tasks with these statuses (`all_users` root only) → `{"deleted": n}`; a cleared ready archive is deleted from disk (background-tasks.md, "Clear finished tasks") |
 
 ## File types
 

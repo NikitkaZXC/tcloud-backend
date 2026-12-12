@@ -284,6 +284,18 @@ while running the worker sends it.
 `generation` is incremented, the task id and the batch are kept. Device uploads are not kept after an error:
 `409 task_not_retryable`, upload again. A retry checks the active task limit and whether the path is taken again.
 
+## Clear finished tasks
+
+`DELETE /api/tasks?status=failed&status=cancelled&status=done[&all_users=true]` → `200 {"deleted": n}` removes finished
+tasks before `UPLOAD_TASK_TTL` (`TaskService.clear`). `status` is repeatable and required, only `failed`, `cancelled`,
+`done` (anything else or none → `422 validation_error`). Without `all_users` only the caller's tasks (`user_tasks:{user}`)
+are cleared, tasks of the caller's public share links included; `all_users=true` is root only (others `403 forbidden`)
+and walks every `user_tasks:*` registry with `SCAN` (no `KEYS`). Each task is removed by Lua `DROP_FINISHED`, which
+re-checks the status atomically, so a task that became unfinished meanwhile (a retry) stays; it deletes the hash and
+the id from `user_tasks:{user}` and its `batch:{id}` list. A cleared `done` archive also loses its file in `tmp`, its
+`archives` entry and its `disk:usage` `archive:{id}` entry (`task.drop_archive`, shared with share link revoke).
+Limit `RATE_LIMIT_TASK_CLEAR_USER` (30 per minute, security.md).
+
 ## Statuses and stages
 
 `status` is `queued → running → done | failed | cancelled` (`TaskStatus`), `stage` is `downloading` (URLs only)

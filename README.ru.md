@@ -73,7 +73,7 @@ sequenceDiagram
 | Корзина | `GET\|DELETE /trash`, `POST /trash/{id}/restore`, `DELETE /trash/{id}` | удалённые файлы и папки, восстановление, удаление навсегда, очистка |
 | Загрузки | `POST /uploads`, `/uploads/sessions`, `/uploads/from-url`, `/uploads/batch` | загрузка целиком, частями, по ссылке, пачкой |
 | Торренты | `POST /uploads/torrents`, `/uploads/torrents/file`, `GET /uploads/torrents/{id}`, `POST /uploads/torrents/{id}/start`, `DELETE /uploads/torrents/{id}` | magnet или `.torrent` → выбор файлов → скачивание в папку ([docs/flows/torrents.md](docs/flows/torrents.md)) |
-| Задачи | `GET /tasks[/{id}]`, `POST /tasks/{id}/cancel\|priority\|retry`, `GET /tasks/{id}/archive` | статус, управление, готовый архив |
+| Задачи | `GET /tasks[/{id}]`, `POST /tasks/{id}/cancel\|priority\|retry`, `GET /tasks/{id}/archive`, `DELETE /tasks?status=` | статус, управление, готовый архив, очистка завершённых |
 | Настройки | `GET\|PATCH\|DELETE /account/settings`, `GET /account`, `GET /account/webhook-secret` | настройки пользователя, сведения об аккаунте Telegram, ключ подписи вебхуков |
 | Здоровье | `GET /health` | БД, брокер, воркеры, Telegram, ClamAV, Redis |
 
