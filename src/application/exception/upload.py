@@ -103,12 +103,6 @@ class ChunkTooLargeError(TCloudError):
     code = "chunk_too_large"
 
 
-class SendQuotaExceededError(TCloudError):
-    """Raised when a user queued too many Telegram sends per minute or per day."""
-
-    code = "send_quota_exceeded"
-
-
 class DailyUploadLimitError(TCloudError):
     """Raised when a user would upload more bytes in 24 hours than allowed."""
 

@@ -132,7 +132,7 @@ return {generation, queue}
 """
 
 CANCEL = FINISHED + FIELD + """
-local HELD = {torrent = true, torrent_files = true}
+local HELD = {torrent = true, torrent_files = true, send_quota = true}
 if redis.call('EXISTS', KEYS[1]) == 0 then return 'missing' end
 if finished[field('status')] then return 'finished' end
 redis.call('HSET', KEYS[1], 'cancel', 'true')
@@ -210,6 +210,11 @@ redis.call('ZADD', KEYS[1], now, KEYS[4])
 redis.call('HSET', KEYS[2], KEYS[4], size)
 redis.call('SET', KEYS[3], total + size)
 return 1
+"""
+
+UNPARK = """
+redis.call('ZREM', KEYS[1], ARGV[1])
+if redis.call('ZCARD', KEYS[1]) == 0 then redis.call('SREM', KEYS[2], ARGV[2]) end
 """
 
 
@@ -611,6 +616,27 @@ class TaskStore:
             for queue in QUEUES:
                 pipe.zrem(self._key("waiting", queue), str(task_id))
             await pipe.execute()
+
+    async def park_send(self, task_id: UUID | str, user_id: UUID | str) -> None:
+        order = UUID(str(task_id)).time if UUID(str(task_id)).version == 7 else 0
+        async with self._redis.pipeline(transaction=True) as pipe:
+            pipe.zadd(self._key("send_queue", user_id), {str(task_id): order})
+            pipe.sadd(self._key("send_queue", "users"), str(user_id))
+            await pipe.execute()
+
+    async def send_parked(self, user_id: UUID | str) -> list[str]:
+        return await self._redis.zrange(self._key("send_queue", user_id), 0, -1)
+
+    async def send_users(self) -> list[str]:
+        return list(await self._redis.smembers(self._key("send_queue", "users")))
+
+    async def unpark_send(self, task_id: UUID | str, user_id: UUID | str) -> None:
+        await self._run(
+            UNPARK,
+            [self._key("send_queue", user_id), self._key("send_queue", "users")],
+            str(task_id),
+            str(user_id),
+        )
 
     async def positions(self, tasks: list[dict]) -> dict[str, int]:
         waiting = []

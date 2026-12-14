@@ -17,7 +17,12 @@ from src.application.schemas import SKIPPED, caption_token, task_warning
 from src.application.services.access import require_upload, visible
 from src.application.services.archive import build_archive
 from src.application.services.file import layout
-from src.application.services.quota import record_send, record_upload_volume
+from src.application.services.quota import (
+    record_send,
+    record_upload_volume,
+    take_send,
+)
+from src.application.services.send_queue import parked_waiting
 from src.application.services.storage import root_settings
 from src.application.services.temp import remove_task_files, temp_path
 from src.application.services.torrent_job import TorrentJob
@@ -43,15 +48,19 @@ from src.infrastructure.enums import (
 )
 from src.infrastructure.integrations import (
     Action,
+    Limit,
     Origin,
     ScannerUnavailableError,
     SentFile,
     TelegramFloodWaitError,
+    TelegramPausedError,
+    TelegramRestrictedError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
     UnscannableFileError,
     background,
     origin,
+    probing,
 )
 from src.infrastructure.integrations.web import download
 from src.infrastructure.limits import file_limit
@@ -70,6 +79,7 @@ from src.utilities.parsers import split_file
 TELEGRAM_PHOTO_SUFFIXES = {"image/jpeg": ".jpg", "image/png": ".png"}
 DISK_SLOT_POLL = 1.0
 CANCEL_POLL = 1.0
+PROBE_POLL = 5.0
 BROKER_WAIT = 600.0
 BROKER_RETRY = 5.0
 PROGRESS_FIELDS = ("cancel", "params")
@@ -101,6 +111,11 @@ def sha256_of(path: Path, progress: Callable[[int], None]) -> str:
             done += len(chunk)
             progress(done)
     return digest.hexdigest()
+
+
+async def restricted_since(guard, restriction: dict) -> bool:
+    current = await guard.restriction()
+    return bool(current) and current.get("probe_at") == restriction.get("probe_at")
 
 
 def task_origin(task: dict) -> Origin:
@@ -202,6 +217,8 @@ class UploadPipeline:
         self, task: dict, queue: UploadQueue, stage: TaskStage, total: int | None
     ) -> None:
         await self._checkpoint(task)
+        if queue == UploadQueue.TELEGRAM and await self._park(task, stage, total):
+            return
         waiting = {"reason": f"queue:{queue}"}
         await self.stage(task, stage, total, waiting=waiting, step=queue.step)
         deadline = time.monotonic() + BROKER_WAIT
@@ -230,6 +247,33 @@ class UploadPipeline:
                 )
                 await self._wait(task, "broker", BROKER_RETRY)
                 await self._store.update(task["id"], waiting=waiting)
+
+    async def _park(self, task: dict, stage: TaskStage, total: int | None) -> bool:
+        params = task["params"]
+        if not params.get("send_quota"):
+            return False
+        user_id = task["user_id"]
+        behind = bool(await self._store.send_parked(user_id))
+        wait = await take_send(
+            self._runtime.rate_limits,
+            user_id,
+            params.get("quota_parts", 1),
+            record=not behind,
+        )
+        if not behind and not wait:
+            return False
+        await self._store.update(task["id"], status=TaskStatus.QUEUED)
+        await self.stage(
+            task,
+            stage,
+            total,
+            waiting=parked_waiting(wait),
+            step=UploadQueue.TELEGRAM.step,
+        )
+        await self._store.park_send(task["id"], user_id)
+        await self._runtime.guard.limit_hit(Limit.SEND_QUOTA, user_id)
+        logger.info("Task {} waits for the send quota of {}", task["id"], user_id)
+        return True
 
     async def _download(self, task: dict) -> None:
         params = task["params"]
@@ -390,15 +434,26 @@ class UploadPipeline:
                 )
                 await self._wait(task, "retry", delay)
 
-    async def _wait(self, task: dict, reason: str, seconds: float) -> None:
+    async def _wait(
+        self,
+        task: dict,
+        reason: str,
+        seconds: float,
+        still: Callable[[], Awaitable[bool]] | None = None,
+    ) -> None:
         await self._store.update(
             task["id"], waiting={"reason": reason, "until": time.time() + seconds}
         )
         self.hook(task)
         deadline = time.monotonic() + seconds
+        checked = time.monotonic()
         try:
             while (left := deadline - time.monotonic()) > 0:
                 self._check_cancel(task["id"])
+                if still and time.monotonic() - checked >= PROBE_POLL:
+                    checked = time.monotonic()
+                    if not await still():
+                        return
                 await asyncio.sleep(min(left, CANCEL_POLL))
         finally:
             await self._store.update(task["id"], waiting=None)
@@ -548,18 +603,43 @@ class UploadPipeline:
             if pause > 0:
                 await self._wait(task, "flood_wait", pause)
                 continue
+            restriction = await guard.restriction()
+            probe = False
+            if restriction:
+                left = restriction["probe_at"] - time.time()
+                if left > 0 or not await guard.take_probe():
+                    await self._wait(
+                        task,
+                        "telegram_restricted",
+                        left if left > 0 else PROBE_POLL,
+                        lambda: restricted_since(guard, restriction),
+                    )
+                    continue
+                probe = True
+                logger.warning("Task {}: probing the Telegram restriction", task["id"])
             try:
-                return await self._retry(
-                    task, lambda: telegram.send(**kwargs), TelegramUnavailableError
-                )
+                with probing() if probe else nullcontext():
+                    sent = await self._retry(
+                        task, lambda: telegram.send(**kwargs), TelegramUnavailableError
+                    )
+                if probe:
+                    await guard.recovered()
+                return sent
+            except TelegramRestrictedError:
+                logger.warning("Task {}: Telegram account restricted", task["id"])
             except TelegramFloodWaitError as error:
-                if error.seconds > settings.telegram.FLOOD_MAX_WAIT:
-                    raise
                 if not await guard.paused(Action.SEND):
                     await guard.flood(Action.SEND, error.seconds)
                 logger.warning(
                     "Telegram flood wait {} s: all uploads paused", error.seconds
                 )
+            except TelegramPausedError as error:
+                await self._wait(
+                    task, "telegram_paused", error.extra.get("retry_after") or 60
+                )
+            finally:
+                if probe:
+                    await guard.drop_probe()
 
     async def _send(self, task: dict) -> None:
         await self.step(task, TaskStep.SENDING, task.get("bytes_total"))

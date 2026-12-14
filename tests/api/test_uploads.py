@@ -539,6 +539,7 @@ async def test_task_fields(client, storage):
         "code": "queue",
         "params": {"queue": "uploads.prepare"},
         "seconds": None,
+        "until": None,
     }
     done = await wait_task(client, task["id"])
     assert done["stage"] == "done" and done["error"] is None and not done["waiting"]

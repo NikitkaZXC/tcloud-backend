@@ -30,6 +30,14 @@ class UserRepository:
             return None
         return rows[0][0], [grant for _, grant in rows if grant is not None]
 
+    async def logins(self, user_ids: list[UUID]) -> dict[UUID, str]:
+        if not user_ids:
+            return {}
+        rows = await self._session.execute(
+            select(UserDB.id, UserDB.login).where(UserDB.id.in_(user_ids))
+        )
+        return dict(rows.tuples().all())
+
     async def get_for_update(self, user_id: UUID) -> UserDB | None:
         return await self._session.scalar(
             select(UserDB)

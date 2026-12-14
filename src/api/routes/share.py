@@ -56,6 +56,7 @@ from src.config import settings
 from src.infrastructure.background import AppRuntime
 from src.infrastructure.cache import TaskStore
 from src.infrastructure.cache.tasks import ACTIVITY_TTL
+from src.infrastructure.integrations import Limit
 from src.utilities.formatters import FileSize
 
 UNLOCK_COOKIE = "share_unlock"
@@ -77,6 +78,7 @@ async def stream_slot(runtime: AppRuntime, share: Share) -> str:
         "share_streams", share.link.id, settings.rate_limit.SHARE_LINK_STREAMS
     )
     if member is None:
+        await runtime.guard.limit_hit(Limit.SHARE_STREAMS)
         raise RateLimitedError(
             "too many downloads of this link at once, retry in a few seconds",
             retry_after=ACTIVITY_TTL,

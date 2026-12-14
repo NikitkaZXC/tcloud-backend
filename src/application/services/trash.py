@@ -46,6 +46,7 @@ from src.infrastructure.integrations import (
     Origin,
     TelegramFloodWaitError,
     TelegramPausedError,
+    TelegramRestrictedError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
     background,
@@ -340,6 +341,7 @@ class TrashPurger:
                 TelegramUnavailableError,
                 TelegramUnauthorizedError,
                 TelegramPausedError,
+                TelegramRestrictedError,
             ):
                 raise
             except TCloudError as error:
@@ -389,6 +391,7 @@ class TrashPurger:
                 TelegramUnavailableError,
                 TelegramUnauthorizedError,
                 TelegramPausedError,
+                TelegramRestrictedError,
             ) as error:
                 logger.warning("Trash purge paused: {}", error.message)
             except Exception:

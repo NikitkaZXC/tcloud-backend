@@ -119,7 +119,6 @@ just skips that file.
 | `forbidden` | 403 | no upload right on the target folder (`delete` too with `on_conflict=replace`) |
 | `task_not_found` | 404 | unknown or another user's torrent |
 | `insufficient_storage` / `temp_quota_exceeded` | 507 | the chosen files do not fit the disk budget / the user's temp quota |
-| `send_quota_exceeded` | 429 | the user's Telegram send quota (see below) |
 | `daily_upload_limit` | 429 | the chosen files exceed the user's daily upload volume (see below) |
 | `telegram_unauthorized` | 503 | the upload Telegram session is not logged in |
 
@@ -159,9 +158,8 @@ torrents volume must be on the same filesystem as `tmp` (Docker's default), beca
 `worker-telegram` with `TELEGRAM_CONCURRENCY` and the shared FloodWait pause), so a big torrent queues behind and
 interleaves with other uploads by priority. Every stage of a torrent and its children runs under `with background():`
 (telegram-guard.md): it only takes free Telegram slots at `rate / background_slowdown` and stops with the circuit breaker.
-Per-user send quota: a torrent start counts as **one** send in the per-minute window and as the Telegram messages of
-every chosen file (`quota.send_parts`, parts of big files included) in the daily window
-(`RATE_LIMIT_TELEGRAM_SEND_DAY_USER`); a start whose files do not fit is refused with `429 send_quota_exceeded`. The
+Per-user send quota: every child takes its Telegram messages when it is ready to send, like any upload; over the quota
+the child waits on the server (`waiting.code = send_quota`) and is sent later in order (flows/uploads.md). The
 total size of the chosen files counts against the daily upload volume (`daily_upload_gb`, users only): checked before
 the start (`429 daily_upload_limit`) and recorded once the children are queued.
 

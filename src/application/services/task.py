@@ -1,6 +1,6 @@
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -91,6 +91,7 @@ class TaskService:
                 code=code,
                 params={"queue": queue} if queue else {},
                 seconds=max(0, round(until - time.time())) if until else None,
+                until=datetime.fromtimestamp(until, UTC) if until else None,
             )
         if task["status"] == TaskStatus.DONE:
             view.progress = 100.0

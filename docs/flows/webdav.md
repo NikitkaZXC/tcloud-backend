@@ -145,7 +145,7 @@ sequenceDiagram
 
 - The body streams to the shared tmp volume through `UploadService.upload`: the same disk reservation, per-user temp
   quota (`507`), root's `uploads.max_file_size` (`413`), encryption by the user's settings, the Telegram send quota
-  (`429 send_quota_exceeded`) and the daily upload volume (`429 daily_upload_limit`, telegram-guard.md), antivirus and the big-file split into parts. Files go as documents (`send_as=file`) so they come back byte for
+  (over it the file waits on the server, `waiting.code = send_quota`) and the daily upload volume (`429 daily_upload_limit`, telegram-guard.md), antivirus and the big-file split into parts. Files go as documents (`send_as=file`) so they come back byte for
   byte. Existing name → `on_conflict=replace` (needs delete rights), new name → `error`. Changes the parallel branches
   make inside `UploadService` and the Telegram wrapper apply here automatically.
 - Length: `Content-Length`, or `X-Expected-Entity-Length` (macOS Finder sends chunked bodies with this header and no

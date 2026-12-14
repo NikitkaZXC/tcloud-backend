@@ -1,8 +1,11 @@
+import asyncio
+import time
 import uuid
 
 from httpx import ASGITransport, AsyncClient
 
 import main
+from src.application.services.send_queue import POLL as SEND_POLL
 from src.config import settings
 from tests.api.conftest import Remote, path, wait_task
 from tests.factories import make_image
@@ -85,52 +88,85 @@ async def test_disabled_flag_turns_every_rule_off(client, monkeypatch):
         assert (await client.get("/account/settings")).status_code == 200
 
 
-async def test_telegram_sends_are_limited_per_user_not_for_root(
+async def parked(client, task_id: str, timeout: float = 30) -> dict:
+    deadline = time.monotonic() + timeout
+    task = {}
+    while time.monotonic() < deadline:
+        task = (await client.get(f"/tasks/{task_id}")).json()
+        if (task.get("waiting") or {}).get("code") == "send_quota":
+            return task
+        assert task["status"] not in ("done", "failed", "cancelled"), task
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"task {task_id} did not wait for the send quota: {task}")
+
+
+async def test_over_quota_uploads_wait_on_the_server_in_order(
     client, storage, make_user, monkeypatch
 ):
     monkeypatch.setattr(settings.rate_limit.TELEGRAM_SEND_MINUTE_USER, "limit", 2)
     user = await make_user(
         "sender", "user", {"path": path(storage, "in"), "can_upload": True}
     )
-    for index in range(2):
+    ids = []
+    for index in range(4):
         response = await user.post(
             "/uploads",
             params={"path": path(storage, f"in/{index}.jpg"), "encrypt": "false"},
             content=make_image(),
         )
         assert response.status_code == 202, response.text
-        await wait_task(user, response.json()["id"])
-    response = await user.post(
-        "/uploads/sessions", params={"path": path(storage, "in/x.bin"), "size": 5}
-    )
-    error = response.json()["error"]
-    assert response.status_code == 429 and error["code"] == "send_quota_exceeded"
-    assert error["limit"] == 2 and error["window"] == 60
-    assert 0 < int(response.headers["retry-after"]) <= 60
-    skipped = await user.post(
-        "/uploads",
-        params={"path": path(storage, "in/0.jpg"), "on_conflict": "skip"},
-        content=b"x",
-    )
-    assert skipped.status_code == 202 and skipped.json()["status"] == "done"
+        ids.append(response.json()["id"])
+    for task_id in ids[:2]:
+        assert (await wait_task(user, task_id))["status"] == "done"
+    third = await parked(user, ids[2])
+    fourth = await parked(user, ids[3])
+    assert third["status"] == "queued" and third["waiting"]["until"]
+    assert 0 < third["waiting"]["seconds"] <= 60
+    assert fourth["waiting"]["code"] == "send_quota"
+    limits = (await client.get("/telegram/guard")).json()["stats"]["windows"]["1"][
+        "limits"
+    ]
+    assert limits["items"]["send_quota"]["count"] == 2
+    assert limits["users"][0]["login"] == "sender"
     for index in range(3):
         response = await client.post(
             "/uploads",
             params={"path": path(storage, f"root/{index}.jpg"), "encrypt": "false"},
             content=make_image(),
         )
-        assert response.status_code == 202, response.text
+        assert (await wait_task(client, response.json()["id"]))["status"] == "done"
+    monkeypatch.setattr(settings.rate_limit.TELEGRAM_SEND_MINUTE_USER, "limit", 3)
+    assert (await wait_task(user, ids[2]))["status"] == "done"
+    await asyncio.sleep(SEND_POLL * 2)
+    still = (await user.get(f"/tasks/{ids[3]}")).json()
+    assert still["waiting"]["code"] == "send_quota"
+    monkeypatch.setattr(settings.rate_limit.TELEGRAM_SEND_MINUTE_USER, "limit", 10)
+    assert (await wait_task(user, ids[3]))["status"] == "done"
 
 
-async def test_daily_send_quota(client, storage, make_user, monkeypatch):
+async def test_parked_upload_can_be_cancelled(client, storage, make_user, monkeypatch):
     monkeypatch.setattr(settings.rate_limit.TELEGRAM_SEND_DAY_USER, "limit", 1)
     user = await make_user("daily", "admin")
-    body = {"url": "https://example.com/a.pdf", "path": path(storage, "a.pdf")}
-    assert (await user.post("/uploads/from-url", json=body)).status_code == 202
-    body["path"] = path(storage, "b.pdf")
-    response = await user.post("/uploads/from-url", json=body)
-    assert code(response) == "send_quota_exceeded"
-    assert response.json()["error"]["window"] == 86400
+    ids = []
+    for name in ("a.bin", "b.bin"):
+        response = await user.post(
+            "/uploads",
+            params={"path": path(storage, name), "encrypt": "false"},
+            content=b"x" * 10,
+        )
+        assert response.status_code == 202, response.text
+        ids.append(response.json()["id"])
+    assert (await wait_task(user, ids[0]))["status"] == "done"
+    waiting = (await parked(user, ids[1]))["waiting"]
+    assert waiting["seconds"] > 3600
+    cancelled = await user.post(f"/tasks/{ids[1]}/cancel")
+    assert cancelled.json()["status"] == "cancelled"
+    store = main.app.state.runtime.store
+    for _ in range(100):
+        if not await store.send_parked(user.user_id):
+            break
+        await asyncio.sleep(0.05)
+    assert await store.send_parked(user.user_id) == []
 
 
 async def test_storage_create_is_limited(client, monkeypatch):
@@ -147,7 +183,7 @@ async def sends(user, scope: str) -> int:
     return count - 1
 
 
-async def test_batch_over_minute_limit_records_only_accepted(
+async def test_batch_over_minute_limit_accepts_all_and_records_sent(
     client, storage, make_user, remote, monkeypatch
 ):
     monkeypatch.setattr(settings.rate_limit.TELEGRAM_SEND_MINUTE_USER, "limit", 2)
@@ -158,12 +194,27 @@ async def test_batch_over_minute_limit_records_only_accepted(
         for index in range(4)
     ]
     body = (await user.post("/uploads/batch", json={"items": items})).json()
-    errors = [item["error"] and item["error"]["code"] for item in body["items"]]
-    assert errors == [None, None, "send_quota_exceeded", "send_quota_exceeded"]
+    assert [item["error"] for item in body["items"]] == [None] * 4
+    ids = [item["task"]["id"] for item in body["items"]]
+    done = []
+    for _ in range(600):
+        tasks = [(await user.get(f"/tasks/{task_id}")).json() for task_id in ids]
+        done = [task for task in tasks if task["status"] == "done"]
+        waiting = [
+            task
+            for task in tasks
+            if (task["waiting"] or {}).get("code") == "send_quota"
+        ]
+        if len(done) == 2 and len(waiting) == 2:
+            break
+        await asyncio.sleep(0.05)
+    assert len(done) == 2
     assert await sends(user, "telegram_send_day") == 2
     assert await sends(user, "telegram_send_minute") == 2
-    for item in body["items"][:2]:
-        await wait_task(user, item["task"]["id"])
+    monkeypatch.setattr(settings.rate_limit.TELEGRAM_SEND_MINUTE_USER, "limit", 10)
+    for task_id in ids:
+        assert (await wait_task(user, task_id))["status"] == "done"
+    assert await sends(user, "telegram_send_day") == 4
 
 
 async def test_rejected_uploads_record_no_send(
@@ -185,7 +236,7 @@ async def test_rejected_uploads_record_no_send(
         content=b"x" * (2 * 1024 * 1024),
     )
     assert code(big) == "temp_quota_exceeded"
-    assert await sends(user, "telegram_send_minute") == 1
-    assert await sends(user, "telegram_send_day") == 1
     telegram.delay = 0
     await wait_task(user, first.json()["id"])
+    assert await sends(user, "telegram_send_minute") == 1
+    assert await sends(user, "telegram_send_day") == 1

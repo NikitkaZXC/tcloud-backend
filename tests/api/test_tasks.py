@@ -155,11 +155,12 @@ async def test_legacy_url_task_without_top_level_source_is_retryable(
     assert [item["retryable"] for item in listed if item["id"] == task_id] == [True]
 
 
-async def test_retry_rules(client, telegram, storage):
+async def test_retry_rules(client, telegram, storage, monkeypatch):
     task = await upload(client, path(storage, "a.jpg"), make_image())
     response = await client.post(f"/tasks/{task['id']}/retry")
     assert response.json()["error"]["code"] == "task_not_retryable"
-    telegram.flood = 10**6
+    monkeypatch.setattr(settings.upload, "RETRIES", 0)
+    telegram.fail_times = 5
     failed = await upload(client, path(storage, "b.jpg"), make_image())
     assert failed["status"] == "failed"
     assert failed["source"] == "device" and failed["retryable"] is False

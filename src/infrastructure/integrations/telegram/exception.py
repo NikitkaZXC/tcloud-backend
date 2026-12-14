@@ -103,3 +103,9 @@ class TelegramDailyLimitError(TCloudError):
     """Raised when the account-wide daily budget of an action is spent."""
 
     code = "telegram_limit"
+
+
+class TelegramRestrictedError(TCloudError):
+    """Raised when Telegram restricts the account (spam report or frozen)."""
+
+    code = "telegram_restricted"

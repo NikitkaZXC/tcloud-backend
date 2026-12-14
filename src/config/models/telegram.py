@@ -19,7 +19,6 @@ class TelegramSettings(BaseSettings):
     CHATS: str = ""
     CONCURRENCY: int = 2
     UPLOAD_WORKERS: int = 4
-    FLOOD_MAX_WAIT: int = 3600
     TRASH_PURGE_INTERVAL: int = 60
     TRASH_PURGE_BATCH: int = 50
     TRASH_PURGE_PAUSE: float = 3.0

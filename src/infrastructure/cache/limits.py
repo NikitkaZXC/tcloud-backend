@@ -65,12 +65,41 @@ end
 return {1, used, 0}
 """
 
+TAKE_SCRIPT = """
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+local wait = 0
+for i, key in ipairs(KEYS) do
+    local window = tonumber(ARGV[i * 3 - 2])
+    local limit = tonumber(ARGV[i * 3 - 1])
+    local hits = tonumber(ARGV[i * 3])
+    redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+    local used = redis.call('ZCARD', key)
+    if used + hits > limit then
+        local oldest = redis.call('ZRANGE', key, used + hits - limit - 1, used + hits - limit - 1, 'WITHSCORES')[2]
+        local retry = window
+        if oldest then retry = tonumber(oldest) + window - now end
+        wait = math.max(wait, retry)
+    end
+end
+if wait > 0 or ARGV[#ARGV] ~= '1' then return math.ceil(wait / 1000) end
+for i, key in ipairs(KEYS) do
+    local window = tonumber(ARGV[i * 3 - 2])
+    for n = 1, tonumber(ARGV[i * 3]) do
+        redis.call('ZADD', key, now, now .. ':' .. ARGV[#ARGV - 1] .. ':' .. n)
+    end
+    redis.call('PEXPIRE', key, window)
+end
+return 0
+"""
+
 
 class RateLimitStore:
     def __init__(self, redis: Redis) -> None:
         self._redis = redis
         self._script = redis.register_script(RATE_LIMIT_SCRIPT)
         self._volume = redis.register_script(VOLUME_SCRIPT)
+        self._take = redis.register_script(TAKE_SCRIPT)
         self._prefix = f"{settings.redis.PREFIX}:{settings.rate_limit.PREFIX}"
 
     async def hit(
@@ -81,6 +110,21 @@ class RateLimitStore:
             args=[window * 1000, limit, token_hex(8), int(record), max(hits, 1)],
         )
         return int(count), int(retry_after)
+
+    async def take(
+        self, rules: list[tuple[str, int, int, int]], record: bool = True
+    ) -> int:
+        args = [
+            value
+            for _, limit, window, hits in rules
+            for value in (window * 1000, limit, hits)
+        ]
+        return int(
+            await self._take(
+                keys=[f"{self._prefix}:{key}" for key, *_ in rules],
+                args=[*args, token_hex(8), int(record)],
+            )
+        )
 
     async def volume(
         self, key: str, size: int, limit: int, window: int, record: bool = False

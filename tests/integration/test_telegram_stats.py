@@ -52,7 +52,11 @@ async def test_wrapper_counts_calls_by_origin_across_clients(redis, tmp_path):
     assert window["origins"]["webdav"]["total"] == sum(
         window["origins"]["webdav"]["actions"].values()
     )
-    assert window["flood_waits"] == {"total": 1, "actions": {"send": 1}}
+    assert window["flood_waits"] == {
+        "total": 1,
+        "actions": {"send": 1},
+        "kinds": {"flood_wait": 1},
+    }
     assert sum(stats["series"]["send"]) == 5 and len(stats["series"]["send"]) == 60
 
 

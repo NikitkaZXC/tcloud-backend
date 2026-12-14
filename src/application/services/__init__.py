@@ -8,6 +8,7 @@ from .guard import TelegramGuardService
 from .health import HealthService
 from .pipeline import UploadPipeline
 from .previews import PreviewBackfill
+from .send_queue import SendQueue
 from .settings import SettingsService
 from .share import ShareService
 from .storage import StorageService
@@ -29,6 +30,7 @@ __all__ = [
     "GrantService",
     "HealthService",
     "PreviewBackfill",
+    "SendQueue",
     "SettingsService",
     "ShareService",
     "StorageService",

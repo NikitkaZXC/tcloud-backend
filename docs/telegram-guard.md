@@ -20,8 +20,11 @@ flowchart LR
     end
     paced -->|"ACQUIRE (Lua)"| redis[("Redis tcloud:tg_guard:*")]
     paced --> telethon["Telethon request"]
-    telethon -->|FloodWait N s| flood["guard.flood(action, N)"]
+    telethon -->|FloodWait N s| flood["guard.flood(action, N, kind)"]
+    telethon -->|"PEER_FLOOD / FROZEN_METHOD_INVALID"| restricted["guard.restricted(action, kind)"]
     flood -->|"pause, slow, floods, breaker"| redis
+    restricted -->|"restricted, breaker, floods"| redis
+    restricted --> rerror["TelegramRestrictedError (503 telegram_restricted)"]
     flood -->|"N ≤ 60 s"| paced
     flood -->|"N > 60 s"| error["TelegramFloodWaitError (429 flood_wait)"]
 ```
@@ -56,7 +59,16 @@ Per paced class Redis keeps `next:{class}` (the earliest time of the next call).
 
 ## FloodWait: a shared pause
 
-`guard.flood(action, seconds)` (called by the wrapper on any `FloodWaitError` / `FloodPremiumWaitError`):
+`guard.flood(action, seconds, kind)` (called by the wrapper on any Telethon `FloodError` that carries seconds). The kind is
+recorded with the event and counted per minute (`kind:{kind}` in the stats buckets):
+
+| Kind | Telethon error | Meaning |
+|---|---|---|
+| `flood_wait` | `FloodWaitError` (`FLOOD_WAIT_X`) | too many requests of this class |
+| `premium_wait` | `FloodPremiumWaitError` (`FLOOD_PREMIUM_WAIT_X`) | download/upload speed limit of a non-Premium account: pauses only its class, never all writes, never counts towards the breaker |
+| `slowmode_wait` | `SlowModeWaitError` (`SLOWMODE_WAIT_X`) | slow mode of a chat (our channels have none; kept for safety) |
+| `other_wait` | any other `FloodError` with seconds (`TAKEOUT_INIT_DELAY_X`, `FLOOD_TEST_PHONE_WAIT_X`, …); a flood error without seconds counts as 60 s | |
+
 
 1. Sets `pause:{class}` for `seconds` (never shortens an existing pause). A `send` or `delete` FloodWait of at least
    `account_wide_seconds` (30) looks account-wide and pauses **all write classes** (`send`, `delete`, `edit`, `create`).
@@ -66,9 +78,14 @@ Per paced class Redis keeps `next:{class}` (the earliest time of the next call).
 4. Trips the breaker when needed (below).
 
 While a class is paused, every process sees it before its next call: a wait ≤ 60 s is slept and retried, a longer one raises
-`TelegramFloodWaitError` with the remaining seconds. `worker-telegram` shows it as `waiting.reason = flood_wait` and retries the
-same file after the pause (`UploadPipeline._send_to_telegram` reads `guard.paused(send)`, it replaced the old in-process
-`telegram_resume_at`), archives and preview backfill wait on the `download` pause.
+`TelegramFloodWaitError` with the remaining seconds. Interactive API calls answer `429 flood_wait` (or `503 telegram_paused`).
+`worker-telegram` never fails an upload because of a FloodWait, however long: it shows `waiting.code = flood_wait` with
+`waiting.until` (UI: «Telegram asked to wait until HH:MM») and sends the same file when the pause ends
+(`UploadPipeline._send_to_telegram` reads `guard.paused(send)`); an open breaker stopping a background (torrent) upload is a
+wait too (`waiting.code = telegram_paused` until the breaker cooldown). The file stays on disk with its disk reservation
+(renewed by the worker heartbeat); a FloodWait longer than RabbitMQ's `consumer_timeout` (24 h) would redeliver the message,
+which resumes the same task. The trash purge sleeps out any FloodWait; archives and preview backfill wait on the `download`
+pause.
 
 ```mermaid
 stateDiagram-v2
@@ -80,6 +97,49 @@ stateDiagram-v2
     Normal --> Tripped: FloodWait > breaker_seconds\nor > breaker_floods per hour
     Slow --> Tripped: same
     Tripped --> Normal: root POST /telegram/guard/resume\nor breaker_cooldown_seconds
+```
+
+## Account restrictions
+
+Two Telegram errors mean the account itself is restricted, not just rate limited; retrying does not help:
+
+| Kind | Telethon error | Meaning |
+|---|---|---|
+| `peer_flood` | `PeerFloodError` (`PEER_FLOOD`) | the account is spam-limited (check @SpamBot) |
+| `frozen` | `FrozenMethodInvalidError` (`FROZEN_METHOD_INVALID`) | the account is frozen, the method is not available |
+
+The wrapper calls `guard.restricted(action, kind)`: the event goes to `floods` (`seconds: 0`), the key `restricted`
+(`{kind, action, at, probe_at, backoff, probes}`, no TTL) is set and the breaker opens **at once** (overwriting an open one,
+with `kind`). While `restricted` is set every write class (`send`, `delete`, `edit`, `create`) is refused before Telethon:
+interactive calls answer `503 telegram_restricted` (`retry_after` = time to the next probe, `kind`); reads and downloads go on.
+The dashboard shows a critical red banner with the next probe time.
+
+**Uploads never fail on it.** `UploadPipeline._send_to_telegram` keeps the file on the server and waits with
+`waiting.code = telegram_restricted`, `until = probe_at` (re-checking every 5 s, so a root resume or a new state frees it
+early). Waiting tasks hold their worker message, heartbeat and disk reservation, so a worker restart redelivers and
+resumes them.
+
+**Automatic recovery (half-open probe).** When `probe_at` passes, the first waiting upload takes the probe token
+(`tg_guard:probe`, `SET NX`, 10 min) and sends **one** message under `with probing():` (the only write allowed while
+restricted; other tasks poll every 5 s):
+
+- success → `guard.recovered()`: `restricted`, the breaker and the token are deleted, every write class gets `slow:{class}`
+  for `cooldown_seconds` (half rate, the same ramp as after a FloodWait), and the waiting uploads continue;
+- PEER_FLOOD / FROZEN again → `backoff` doubles (`restricted_probe_seconds` 6 h → 12 h → 24 h → … capped at
+  `restricted_max_probe_seconds`, 48 h), `probe_at = now + backoff`, `probes + 1`; all tasks keep waiting;
+- any other error → the token is dropped and the next waiting upload probes.
+
+The first restriction waits `restricted_probe_seconds`. Root's `POST /api/telegram/guard/resume` clears everything at once.
+What to do meanwhile: [account-safety.md](account-safety.md).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Restricted: PEER_FLOOD / FROZEN (probe_at = now + 6 h)
+    Restricted --> HalfOpen: probe_at passed, one upload takes the probe token
+    HalfOpen --> Slow: probe message sent (recovered)
+    HalfOpen --> Restricted: restricted again (backoff × 2, ≤ 48 h)
+    Restricted --> Slow: root resume
+    Slow --> [*]: cooldown_seconds passed
 ```
 
 ## Circuit breaker
@@ -97,15 +157,24 @@ Telegram would only answer with a longer one).
 
 ## Per-user limits on top
 
-- **Send quota** (`RATE_LIMIT_TELEGRAM_SEND_MINUTE_USER` 30 / 60 s, `…_DAY_USER` 2000 / day) counts **Telegram messages**:
-  at task creation the API checks and later records `send_parts(size, encrypt)` messages (`ceil(stored size / 2000 MiB)`,
-  the non-Premium part size, so never fewer than will be sent); `UploadPipeline._send` records the extra parts if the real
-  split has more (`params.quota_parts`). Code: `services/quota.py` (`check_send`, `record_send`).
+- **Send quota** (`RATE_LIMIT_TELEGRAM_SEND_MINUTE_USER` 15 / 60 s, `…_DAY_USER` 1000 / day; root exempt except public link
+  uploads) counts **Telegram messages** and never rejects an upload: the file is accepted onto the server, and when its task is
+  handed to `uploads.telegram` (`UploadPipeline._handoff` → `_park`) it takes `send_parts(size, encrypt)` messages
+  (`ceil(stored size / 2000 MiB)`, at most the rule's limit) from both windows in one Lua call (`quota.take_send` →
+  `RateLimitStore.take`). If they do not fit, or older tasks of the same user already wait, the task is **parked**: status
+  `queued`, `waiting = {reason: send_quota, until}` (`until` = when the oldest window entry frees a slot), member of the zset
+  `send_queue:{user}` (score = the task id's UUIDv7 time, so FIFO by creation) and the set `send_queue:users`. `SendQueue` in
+  the API (`main.py`, every second) walks each user's queue oldest first, takes the quota for the head and hands it to
+  `uploads.telegram` (`join_queue` + `enqueue`), stops at the first that does not fit (refreshing its `until`), drops cancelled,
+  finished and expired tasks. Parked tasks hold their path lock and disk reservation (renewed by `TaskSweeper`, which never
+  fails them as lost), survive worker and API restarts (all state is in Redis) and are cancelled at once (`send_quota` is a
+  held reason in Lua `CANCEL`). `UploadPipeline._send` still records extra parts if the real split has more than estimated.
+  Tasks created before this change (no `params.send_quota`) are not parked. Code: `services/quota.py`, `services/send_queue.py`.
 - **Daily upload volume** (`daily_upload_gb`, 50 GB per rolling 24 h, `0` = off): users only (admins and root exempt; public
   link uploads always count, against the link creator). Checked at task creation (`POST /uploads`, sessions, URL, batch items,
   retry, public uploads) and recorded when the task is queued; a URL without `size` is recorded by `worker-download` after the
   download. Over the limit: `429 daily_upload_limit` with `retry_after` (when enough old bytes leave the window), `limit`,
-  `used`. One entry point for any new source (torrents, WebDAV): `quota.check_upload_volume(limits, guard, actor, size,
+  `used`. Disk limits (`507`) also still reject at once, otherwise the disk would fill up. One entry point for any new source (torrents, WebDAV): `quota.check_upload_volume(limits, guard, actor, size,
   public)` before accepting and `quota.record_upload_volume(limits, user_id, size)` after.
 
 ## Configuration
@@ -129,6 +198,8 @@ Defaults are in code (`GuardConfig`); root changes them at runtime for all proce
 | `breaker_floods` | 3 | 1–100 | more FloodWaits than this per hour trip the breaker |
 | `breaker_cooldown_seconds` | 21600 | 60–604800 | the breaker closes by itself after this |
 | `daily_upload_gb` | 50 | ≥ 0 | per-user upload volume per 24 h; `0` = off |
+| `restricted_probe_seconds` | 21600 | 60–604800 | first automatic probe after PEER_FLOOD / FROZEN |
+| `restricted_max_probe_seconds` | 172800 | 60–2592000 | cap of the doubling probe backoff |
 
 ## API
 
@@ -144,11 +215,16 @@ Defaults are in code (`GuardConfig`); root changes them at runtime for all proce
     "windows": {
       "1":  {"actions": {"send": {"used": 3, "limit": 10, "remaining": 7}, "create": {"used": 0, "limit": null, "remaining": null}, "…": "…"},
              "origins": {"api": {"total": 5, "actions": {"read": 2, "send": 3}}, "webdav": {"total": 0, "actions": {}}, "…": "…"},
-             "flood_waits": {"total": 0, "actions": {}}},
+             "flood_waits": {"total": 1, "actions": {"send": 1}, "kinds": {"flood_wait": 1}},
+             "limits": {"total": 4,
+                        "items": {"pacing": {"count": 3, "wait_seconds": 7.5}, "send_quota": {"count": 1, "wait_seconds": 0}},
+                        "users": [{"user_id": "…", "login": "alice", "count": 1, "limits": {"send_quota": 1}}]}},
       "30": {"…": "…"},
       "60": {"…": "…"}
     },
-    "series": {"send": [0, 0, 4, "… 60 numbers, oldest minute first, the last is the current minute"], "…": "…"}
+    "series": {"send": [0, 0, 4, "… 60 numbers, oldest minute first, the last is the current minute"], "…": "…"},
+    "limits_series": [0, 1, 0, "… 60 numbers: hits of our limits per minute"],
+    "limits_recent": {"send_quota": 1, "pacing": 3}
   },
   "actions": {
     "send":     {"limit": 20, "window": 60, "effective": 10.0, "paused_until": "2026-12-09T12:00:00Z", "slow_until": "…"},
@@ -158,13 +234,16 @@ Defaults are in code (`GuardConfig`); root changes them at runtime for all proce
     "create":   {"limit": 10, "window": 86400, "used": 2, "paused_until": null, "slow_until": null},
     "download": {"limit": 8, "active": 3, "paused_until": null, "slow_until": null}
   },
-  "breaker": {"open": true, "reason": "flood wait of 420 s on send", "since": "…", "until": "…"},
-  "floods": [{"at": "…", "seconds": 420, "action": "send", "background": false, "paused": ["send", "delete", "edit", "create"]}],
+  "breaker": {"open": true, "reason": "flood wait of 420 s on send", "kind": "flood_wait", "since": "…", "until": "…"},
+  "restricted": null,
+  "floods": [{"at": "…", "seconds": 420, "action": "send", "kind": "flood_wait", "origin": "upload", "background": false, "paused": ["send", "delete", "edit", "create"]}],
   "config": {"send_per_minute": 20, "…": "…"}
 }
 ```
 
-`effective` is the current per-minute rate (half during a cool-down or an open breaker); `floods` is newest first, at most 50.
+`effective` is the current per-minute rate (half during a cool-down or an open breaker); `floods` is newest first, at most 50
+(FloodWaits and restrictions, with `kind` and `origin`); `restricted` is `{kind, action, at, probe_at, backoff, probes}` while
+the account is restricted.
 
 ### Load statistics
 
@@ -178,7 +257,7 @@ buckets; a Redis error while counting is only logged and never fails the call. R
   minute boundary). Per class `used`; for paced classes `limit = int(effective × minutes)` and `remaining = max(limit − used, 0)`;
   `create` and `download` have `null` limits here (their budgets are `actions.create.used/limit` per 24 h and
   `actions.download.active/limit`). `origins` lists every origin (zeros included) with `total` and per-class counts;
-  `flood_waits` counts FloodWaits by class.
+  `flood_waits` counts FloodWaits and restrictions by class and by `kinds`; `limits` lists our own limits that were hit (below).
 - `series` — per class 60 per-minute counts, oldest first, for sparklines.
 
 Origins come from the context variable `ORIGIN` (`guard.origin(Origin.X)`, default `other`):
@@ -192,7 +271,28 @@ Origins come from the context variable `ORIGIN` (`guard.origin(Origin.X)`, defau
 | `previews` | `PreviewBackfill.run` |
 | `trash` | `TrashPurger.purge` |
 | `other` | everything else: Telegram events, keepalive, startup |
-Alerts are only on this dashboard (and `WARNING`/`ERROR` lines in the logs).
+
+### Our limits hit
+
+Every time one of **our** limits throttles, queues or rejects something, `guard.limit_hit(limit, user_id, seconds)` adds
+`limit:{limit}` (+ `wait:{limit}` in ms, + `user:{user_id}:{limit}`) to the same minute bucket:
+
+| Limit | Counted when | User |
+|---|---|---|
+| `pacing` | a paced call had to wait for its slot (`acquire`, ≥ 50 ms; `wait_seconds` = total waited) | — |
+| `send_quota` | an upload is parked by the per-user send quota | yes |
+| `daily_upload` | `429 daily_upload_limit` | yes |
+| `channel_create` | `429 telegram_limit` (24 h channel budget) | — |
+| `download_slots` | `503 telegram_busy` (no download slot within 60 s) | — |
+| `share_streams` | `429 rate_limited` of the per-link stream cap | — |
+| `webdav_uploads` | `503` of the per-user WebDAV upload slots | yes |
+| `torrents` | `429 too_many_torrents` | yes |
+
+Per window `limits` = `{total, items: {limit: {count, wait_seconds}}, users}`: `users` are the top 10 users by hits of
+per-user limits, with `login` resolved from the DB by the API (admins see them on the dashboard). `limits_series` has the
+per-minute totals of the last 60 minutes and `limits_recent` the counts of the last 5 minutes (the dashboard's warning row).
+
+Alerts are only on this dashboard (and `WARNING`/`ERROR`/`CRITICAL` lines in the logs).
 
 ## Redis keys
 

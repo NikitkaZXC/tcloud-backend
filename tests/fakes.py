@@ -38,10 +38,22 @@ class OpenGuard:
     async def acquire(self, action) -> None:
         self.acquired.append(str(action))
 
-    async def flood(self, action, seconds: int) -> None:
+    async def flood(self, action, seconds: int, kind=None) -> None:
         self.floods.append((str(action), seconds))
 
-    async def count(self, field: str) -> None:
+    async def restricted(self, action, kind) -> None:
+        self.floods.append((str(action), str(kind)))
+
+    async def restriction(self):
+        return None
+
+    async def recovered(self) -> None:
+        pass
+
+    async def count(self, *fields: str, amounts=None) -> None:
+        pass
+
+    async def limit_hit(self, limit, user_id=None, seconds=None) -> None:
         pass
 
     @asynccontextmanager
