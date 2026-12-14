@@ -18,6 +18,7 @@ from src.infrastructure.integrations.telegram.exception import (
     TelegramDailyLimitError,
     TelegramFloodWaitError,
     TelegramPausedError,
+    TelegramRestrictedError,
 )
 from src.infrastructure.limits import FLOOD_SLEEP_THRESHOLD
 
@@ -80,7 +81,9 @@ RECENT_MINUTES = 5
 TOP_USERS = 10
 PACING_MIN = 0.05
 
+PROBE_HOLD = 600
 BACKGROUND: ContextVar[bool] = ContextVar("telegram_background", default=False)
+PROBING: ContextVar[bool] = ContextVar("telegram_probing", default=False)
 ORIGIN: ContextVar[Origin] = ContextVar("telegram_origin", default=Origin.OTHER)
 
 
@@ -91,6 +94,15 @@ def origin(value: Origin):
         yield
     finally:
         ORIGIN.reset(token)
+
+
+@contextmanager
+def probing():
+    token = PROBING.set(True)
+    try:
+        yield
+    finally:
+        PROBING.reset(token)
 
 
 @contextmanager
@@ -116,6 +128,8 @@ class GuardConfig(BaseModel):
     breaker_floods: int = Field(3, ge=1, le=100)
     breaker_cooldown_seconds: int = Field(21600, ge=60, le=7 * DAY)
     daily_upload_gb: float = Field(50, ge=0)
+    restricted_probe_seconds: int = Field(21600, ge=60, le=7 * DAY)
+    restricted_max_probe_seconds: int = Field(172800, ge=60, le=30 * DAY)
 
     def per_minute(self, action: Action) -> int:
         return getattr(self, f"{action}_per_minute")
@@ -348,9 +362,31 @@ class TelegramGuard:
         left = await self.redis.pttl(self._key("pause", action))
         return left / 1000 if left > 0 else 0.0
 
+    async def restriction(self) -> dict | None:
+        stored = await self.redis.get(self._key("restricted"))
+        return json.loads(stored) if stored else None
+
+    async def take_probe(self) -> bool:
+        return bool(await self.redis.set(self._key("probe"), 1, nx=True, ex=PROBE_HOLD))
+
+    async def drop_probe(self) -> None:
+        await self.redis.delete(self._key("probe"))
+
+    async def _check_restricted(self, action: Action) -> None:
+        if action not in WRITES or PROBING.get():
+            return
+        state = await self.restriction()
+        if state:
+            raise TelegramRestrictedError(
+                f"Telegram restricted the account: {state['kind']}",
+                retry_after=max(int(state["probe_at"] - time.time()), 1),
+                kind=state["kind"],
+            )
+
     async def acquire(self, action: Action) -> None:
         config = await self.config()
         background = BACKGROUND.get()
+        await self._check_restricted(action)
         if action == Action.CREATE:
             await self._create(config)
             return
@@ -542,17 +578,44 @@ class TelegramGuard:
         config = await self.config()
         now = time.time()
         await self._event(now, action, kind, 0, ())
-        state = json.dumps({"kind": str(kind), "action": str(action), "at": now})
-        await self.redis.set(
-            self._key("restricted"), state, ex=config.breaker_cooldown_seconds
+        current = await self.restriction()
+        if current and not PROBING.get():
+            return
+        backoff = (
+            min(current["backoff"] * 2, config.restricted_max_probe_seconds)
+            if current
+            else config.restricted_probe_seconds
         )
+        state = {
+            "kind": str(kind),
+            "action": str(action),
+            "at": current["at"] if current else now,
+            "probe_at": now + backoff,
+            "backoff": backoff,
+            "probes": current["probes"] + 1 if current else 0,
+        }
+        await self.redis.set(self._key("restricted"), json.dumps(state))
         reason = f"Telegram restricted the account ({kind}) on {action}"
         await self.redis.set(
             self._key("breaker"),
             json.dumps({"reason": reason, "since": now, "kind": str(kind)}),
-            ex=config.breaker_cooldown_seconds,
+            ex=max(config.breaker_cooldown_seconds, backoff),
         )
-        logger.critical("{}: circuit breaker open, background work stops", reason)
+        logger.critical(
+            "{}: writes stop, next automatic probe in {} s", reason, backoff
+        )
+
+    async def recovered(self) -> None:
+        config = await self.config()
+        await self.redis.delete(
+            self._key("restricted"), self._key("breaker"), self._key("probe")
+        )
+        for action in WRITES:
+            await self.redis.set(
+                self._key("slow", action), 1, ex=max(config.cooldown_seconds, 1)
+            )
+        await self.redis.set(self._key("resumed"), time.time(), ex=HOUR)
+        logger.warning("Telegram restriction probe succeeded: writes resume slowly")
 
     async def recent_floods(self) -> list[dict]:
         return [
@@ -564,6 +627,7 @@ class TelegramGuard:
         await self.redis.delete(
             self._key("breaker"),
             self._key("restricted"),
+            self._key("probe"),
             *(self._key("slow", action) for action in Action),
         )
         await self.redis.set(self._key("resumed"), time.time(), ex=HOUR)

@@ -48,12 +48,15 @@ Watch `GET /api/telegram/guard` (admins and root; the frontend dashboard):
   non-Premium account: harmless, Premium removes it), `slowmode_wait`, `other_wait`.
 - **`restricted` set (`peer_flood` or `frozen`) — critical, the dashboard shows a red banner.** `peer_flood` means Telegram
   marked the account as a spammer; `frozen` means the account is frozen. The breaker is already open. Do this:
-  1. Stop all uploads and deletes (do not resume the breaker yet); do not retry: every new attempt makes it worse.
+  1. tcloud already stopped every write: uploads stay on the server and wait (`telegram_restricted`), and the guard probes
+     with one message after 6 h, then 12 h, 24 h, up to 48 h between probes (`restricted_probe_seconds`,
+     `restricted_max_probe_seconds`); a successful probe resumes everything at half rate. Do not press «Resume» early.
   2. Open @SpamBot from the account in the Telegram app: it says whether there is a limit, until when, and lets you appeal
      ("This is a mistake"). For a frozen account follow the in-app notice and appeal the same way.
   3. Lower `send_per_minute`, `delete_per_minute` and `daily_upload_gb` before going on; check `floods` and «Our limits» on the
      dashboard for what caused the burst.
-  4. After the limit is lifted, `POST /api/telegram/guard/resume` (it clears `restricted`) and restart with small volumes.
+  4. If @SpamBot says the limit is lifted before the next probe, `POST /api/telegram/guard/resume` (it clears `restricted`
+     at once); otherwise let the probe do it.
 - «Our limits» on the dashboard (`stats.windows.*.limits`) shows which tcloud limits were hit (pacing, send quota, daily
   volume, channels, download slots, link streams, WebDAV, torrents) and which users hit them most. Frequent `pacing` with long
   waits means the account works at its limit; a user always on `send_quota` uploads more than the account should take.

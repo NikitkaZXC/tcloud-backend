@@ -40,6 +40,7 @@ from .telegram import (
     create_login,
     create_telegram,
     origin,
+    probing,
     session_exists,
 )
 from .web import DownloadFailedError, DownloadTooLargeError, UnsafeUrlError
@@ -55,6 +56,7 @@ __all__ = [
     "TelegramDailyLimitError",
     "TelegramPausedError",
     "background",
+    "probing",
     "origin",
     "Origin",
     "TRANSIENT",

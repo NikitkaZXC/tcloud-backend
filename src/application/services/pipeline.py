@@ -54,11 +54,13 @@ from src.infrastructure.integrations import (
     SentFile,
     TelegramFloodWaitError,
     TelegramPausedError,
+    TelegramRestrictedError,
     TelegramUnauthorizedError,
     TelegramUnavailableError,
     UnscannableFileError,
     background,
     origin,
+    probing,
 )
 from src.infrastructure.integrations.web import download
 from src.infrastructure.limits import file_limit
@@ -77,6 +79,7 @@ from src.utilities.parsers import split_file
 TELEGRAM_PHOTO_SUFFIXES = {"image/jpeg": ".jpg", "image/png": ".png"}
 DISK_SLOT_POLL = 1.0
 CANCEL_POLL = 1.0
+PROBE_POLL = 5.0
 BROKER_WAIT = 600.0
 BROKER_RETRY = 5.0
 PROGRESS_FIELDS = ("cancel", "params")
@@ -108,6 +111,11 @@ def sha256_of(path: Path, progress: Callable[[int], None]) -> str:
             done += len(chunk)
             progress(done)
     return digest.hexdigest()
+
+
+async def restricted_since(guard, restriction: dict) -> bool:
+    current = await guard.restriction()
+    return bool(current) and current.get("probe_at") == restriction.get("probe_at")
 
 
 def task_origin(task: dict) -> Origin:
@@ -426,15 +434,26 @@ class UploadPipeline:
                 )
                 await self._wait(task, "retry", delay)
 
-    async def _wait(self, task: dict, reason: str, seconds: float) -> None:
+    async def _wait(
+        self,
+        task: dict,
+        reason: str,
+        seconds: float,
+        still: Callable[[], Awaitable[bool]] | None = None,
+    ) -> None:
         await self._store.update(
             task["id"], waiting={"reason": reason, "until": time.time() + seconds}
         )
         self.hook(task)
         deadline = time.monotonic() + seconds
+        checked = time.monotonic()
         try:
             while (left := deadline - time.monotonic()) > 0:
                 self._check_cancel(task["id"])
+                if still and time.monotonic() - checked >= PROBE_POLL:
+                    checked = time.monotonic()
+                    if not await still():
+                        return
                 await asyncio.sleep(min(left, CANCEL_POLL))
         finally:
             await self._store.update(task["id"], waiting=None)
@@ -584,10 +603,30 @@ class UploadPipeline:
             if pause > 0:
                 await self._wait(task, "flood_wait", pause)
                 continue
+            restriction = await guard.restriction()
+            probe = False
+            if restriction:
+                left = restriction["probe_at"] - time.time()
+                if left > 0 or not await guard.take_probe():
+                    await self._wait(
+                        task,
+                        "telegram_restricted",
+                        left if left > 0 else PROBE_POLL,
+                        lambda: restricted_since(guard, restriction),
+                    )
+                    continue
+                probe = True
+                logger.warning("Task {}: probing the Telegram restriction", task["id"])
             try:
-                return await self._retry(
-                    task, lambda: telegram.send(**kwargs), TelegramUnavailableError
-                )
+                with probing() if probe else nullcontext():
+                    sent = await self._retry(
+                        task, lambda: telegram.send(**kwargs), TelegramUnavailableError
+                    )
+                if probe:
+                    await guard.recovered()
+                return sent
+            except TelegramRestrictedError:
+                logger.warning("Task {}: Telegram account restricted", task["id"])
             except TelegramFloodWaitError as error:
                 if not await guard.paused(Action.SEND):
                     await guard.flood(Action.SEND, error.seconds)
@@ -598,6 +637,9 @@ class UploadPipeline:
                 await self._wait(
                     task, "telegram_paused", error.extra.get("retry_after") or 60
                 )
+            finally:
+                if probe:
+                    await guard.drop_probe()
 
     async def _send(self, task: dict) -> None:
         await self.step(task, TaskStep.SENDING, task.get("bytes_total"))

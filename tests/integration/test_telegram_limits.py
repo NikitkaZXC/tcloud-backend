@@ -20,6 +20,7 @@ from src.infrastructure.integrations import (
     TelegramRestrictedError,
     background,
     origin,
+    probing,
 )
 from tests.integration.test_telegram_guard import make, send
 
@@ -176,3 +177,71 @@ async def test_send_quota_is_off_when_rate_limits_are_disabled(redis, monkeypatc
     limits = RateLimitStore(redis)
     user = uuid.uuid4()
     assert [await take_send(limits, user) for _ in range(3)] == [0, 0, 0]
+
+
+async def test_restricted_writes_answer_503_and_reads_go_on(redis, tmp_path):
+    client = raising(redis, errors.PeerFloodError(request=None))
+    with pytest.raises(TelegramRestrictedError):
+        await send(client, tmp_path)
+    with pytest.raises(TelegramRestrictedError) as raised:
+        await client.guard.acquire(Action.DELETE)
+    assert 21000 < raised.value.extra["retry_after"] <= 21600
+    await client.guard.acquire(Action.READ)
+    state = (await client.guard.status())["restricted"]
+    assert state["backoff"] == 21600 and state["probes"] == 0
+    assert state["probe_at"] - state["at"] == pytest.approx(21600, abs=2)
+
+
+async def test_failed_probe_backs_off_up_to_the_cap(redis, tmp_path):
+    client = raising(redis, errors.PeerFloodError(request=None))
+    await client.guard.update_config(
+        {"restricted_probe_seconds": 3600, "restricted_max_probe_seconds": 10000}
+    )
+    with pytest.raises(TelegramRestrictedError):
+        await send(client, tmp_path)
+    with pytest.raises(TelegramRestrictedError):
+        await send(client, tmp_path)
+    assert (await client.guard.restriction())["backoff"] == 3600
+    backoffs = []
+    for _ in range(3):
+        assert await client.guard.take_probe()
+        with probing(), pytest.raises(TelegramRestrictedError):
+            await send(client, tmp_path)
+        await client.guard.drop_probe()
+        backoffs.append((await client.guard.restriction())["backoff"])
+    assert backoffs == [7200, 10000, 10000]
+    restarted = TelegramGuard(redis)
+    state = await restarted.restriction()
+    assert state["probes"] == 3 and state["kind"] == "peer_flood"
+    assert (await restarted.status())["breaker"]["open"]
+
+
+async def test_probe_lets_one_send_through_and_recovery_ramps_up(redis, tmp_path):
+    client, fake = make(redis)
+    await client.guard.restricted(Action.SEND, Flood.PEER_FLOOD)
+    with pytest.raises(TelegramRestrictedError):
+        await send(client, tmp_path)
+    assert await client.guard.take_probe()
+    assert not await client.guard.take_probe()
+    with probing():
+        await send(client, tmp_path)
+    assert len(fake.sent) == 1
+    await client.guard.recovered()
+    status = await client.guard.status()
+    assert status["restricted"] is None and not status["breaker"]["open"]
+    assert status["actions"]["send"]["slow_until"] is not None
+    assert status["actions"]["send"]["effective"] == 10
+    assert await client.guard.take_probe()
+    await send(client, tmp_path)
+    assert len(fake.sent) == 2
+
+
+async def test_root_resume_clears_the_restriction_at_once(redis, tmp_path):
+    client, fake = make(redis)
+    await client.guard.restricted(Action.SEND, Flood.FROZEN)
+    await client.guard.take_probe()
+    await client.guard.resume()
+    assert await client.guard.restriction() is None
+    assert await client.guard.take_probe()
+    await send(client, tmp_path)
+    assert len(fake.sent) == 1

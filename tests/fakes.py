@@ -44,6 +44,12 @@ class OpenGuard:
     async def restricted(self, action, kind) -> None:
         self.floods.append((str(action), str(kind)))
 
+    async def restriction(self):
+        return None
+
+    async def recovered(self) -> None:
+        pass
+
     async def count(self, *fields: str, amounts=None) -> None:
         pass
 

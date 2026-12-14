@@ -109,10 +109,38 @@ Two Telegram errors mean the account itself is restricted, not just rate limited
 | `frozen` | `FrozenMethodInvalidError` (`FROZEN_METHOD_INVALID`) | the account is frozen, the method is not available |
 
 The wrapper calls `guard.restricted(action, kind)`: the event goes to `floods` (`seconds: 0`), the key `restricted`
-(`{kind, action, at}`, TTL `breaker_cooldown_seconds`) is set and the breaker opens **at once** (overwriting an open one, with
-`kind`). The call fails with `TelegramRestrictedError` (`503 telegram_restricted`, `kind`); an upload task fails with it (the
-file is not retried). The dashboard shows a critical red banner while `restricted` is set; root's resume clears it.
-What to do: [account-safety.md](account-safety.md).
+(`{kind, action, at, probe_at, backoff, probes}`, no TTL) is set and the breaker opens **at once** (overwriting an open one,
+with `kind`). While `restricted` is set every write class (`send`, `delete`, `edit`, `create`) is refused before Telethon:
+interactive calls answer `503 telegram_restricted` (`retry_after` = time to the next probe, `kind`); reads and downloads go on.
+The dashboard shows a critical red banner with the next probe time.
+
+**Uploads never fail on it.** `UploadPipeline._send_to_telegram` keeps the file on the server and waits with
+`waiting.code = telegram_restricted`, `until = probe_at` (re-checking every 5 s, so a root resume or a new state frees it
+early). Waiting tasks hold their worker message, heartbeat and disk reservation, so a worker restart redelivers and
+resumes them.
+
+**Automatic recovery (half-open probe).** When `probe_at` passes, the first waiting upload takes the probe token
+(`tg_guard:probe`, `SET NX`, 10 min) and sends **one** message under `with probing():` (the only write allowed while
+restricted; other tasks poll every 5 s):
+
+- success → `guard.recovered()`: `restricted`, the breaker and the token are deleted, every write class gets `slow:{class}`
+  for `cooldown_seconds` (half rate, the same ramp as after a FloodWait), and the waiting uploads continue;
+- PEER_FLOOD / FROZEN again → `backoff` doubles (`restricted_probe_seconds` 6 h → 12 h → 24 h → … capped at
+  `restricted_max_probe_seconds`, 48 h), `probe_at = now + backoff`, `probes + 1`; all tasks keep waiting;
+- any other error → the token is dropped and the next waiting upload probes.
+
+The first restriction waits `restricted_probe_seconds`. Root's `POST /api/telegram/guard/resume` clears everything at once.
+What to do meanwhile: [account-safety.md](account-safety.md).
+
+```mermaid
+stateDiagram-v2
+    [*] --> Restricted: PEER_FLOOD / FROZEN (probe_at = now + 6 h)
+    Restricted --> HalfOpen: probe_at passed, one upload takes the probe token
+    HalfOpen --> Slow: probe message sent (recovered)
+    HalfOpen --> Restricted: restricted again (backoff × 2, ≤ 48 h)
+    Restricted --> Slow: root resume
+    Slow --> [*]: cooldown_seconds passed
+```
 
 ## Circuit breaker
 
@@ -170,6 +198,8 @@ Defaults are in code (`GuardConfig`); root changes them at runtime for all proce
 | `breaker_floods` | 3 | 1–100 | more FloodWaits than this per hour trip the breaker |
 | `breaker_cooldown_seconds` | 21600 | 60–604800 | the breaker closes by itself after this |
 | `daily_upload_gb` | 50 | ≥ 0 | per-user upload volume per 24 h; `0` = off |
+| `restricted_probe_seconds` | 21600 | 60–604800 | first automatic probe after PEER_FLOOD / FROZEN |
+| `restricted_max_probe_seconds` | 172800 | 60–2592000 | cap of the doubling probe backoff |
 
 ## API
 
@@ -212,7 +242,8 @@ Defaults are in code (`GuardConfig`); root changes them at runtime for all proce
 ```
 
 `effective` is the current per-minute rate (half during a cool-down or an open breaker); `floods` is newest first, at most 50
-(FloodWaits and restrictions, with `kind` and `origin`); `restricted` is `{kind, action, at}` while the account is restricted.
+(FloodWaits and restrictions, with `kind` and `origin`); `restricted` is `{kind, action, at, probe_at, backoff, probes}` while
+the account is restricted.
 
 ### Load statistics
 

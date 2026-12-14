@@ -431,6 +431,7 @@ known):
 | `disk_slots` | none | waiting for disk space on the server (`UPLOAD_MAX_FILES_ON_DISK`) |
 | `retry` | none | the Telegram or ClamAV network is unavailable, retry in `seconds` |
 | `flood_wait` | none | Telegram asked for a pause (FloodWait); the Telegram guard pauses sends in every process, all uploads wait until `until`, however long, and continue by themselves |
+| `telegram_restricted` | none | Telegram restricted the account (PEER_FLOOD / frozen); the file waits on the server until the next automatic probe at `until` (telegram-guard.md, "Account restrictions") |
 | `telegram_paused` | none | a background (torrent) upload waits for the circuit breaker to close (telegram-guard.md) |
 | `send_quota` | none | the user's Telegram send quota is spent; the file waits on the server until `until` and is sent automatically, oldest first |
 | `torrent_files` | none | a torrent waits for a choice of files, `seconds` until it expires (flows/torrents.md) |

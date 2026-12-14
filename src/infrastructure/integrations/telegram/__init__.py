@@ -29,6 +29,7 @@ from .guard import (
     TelegramGuard,
     background,
     origin,
+    probing,
 )
 from .login import TelegramLogin
 from .schemas import Authorization, ChannelInfo, SentFile
@@ -44,6 +45,7 @@ __all__ = [
     "TelegramDailyLimitError",
     "TelegramPausedError",
     "background",
+    "probing",
     "origin",
     "Origin",
     "TRANSIENT",

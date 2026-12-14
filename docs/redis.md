@@ -101,7 +101,8 @@ flowchart LR
 | `tcloud:tg_guard:pause:{class}` | string | shared FloodWait pause of an action class (`send`, `delete`, `edit`, `create`, `download`, `read`); JSON `{action, seconds}` of the cause | Lua `PAUSE` in `TelegramGuard.flood`; `paused`, `ACQUIRE`, `LEASE`, `UploadPipeline` | the FloodWait seconds |
 | `tcloud:tg_guard:slow:{class}` | string | half rate after a pause | `TelegramGuard.flood`, deleted by `resume` | pause + `cooldown_seconds` |
 | `tcloud:tg_guard:breaker` | string | open circuit breaker, JSON `{reason, since, kind}` | `TelegramGuard.flood` (`SET NX`), `restricted` (overwrites), deleted by `resume` | `breaker_cooldown_seconds` |
-| `tcloud:tg_guard:restricted` | string | the account is restricted by Telegram, JSON `{kind, action, at}` (`peer_flood`/`frozen`) | `TelegramGuard.restricted`, deleted by `resume` | `breaker_cooldown_seconds` |
+| `tcloud:tg_guard:restricted` | string | the account is restricted by Telegram, JSON `{kind, action, at, probe_at, backoff, probes}` (`peer_flood`/`frozen`); write classes refuse while set | `TelegramGuard.restricted`, deleted by `recovered` and `resume` | none |
+| `tcloud:tg_guard:probe` | string | the one upload allowed to probe a restriction holds it | `TelegramGuard.take_probe` (`SET NX`), `drop_probe`, `recovered`, `resume` | 10 min |
 | `tcloud:tg_guard:floods` | list | last 50 FloodWaits and restrictions, JSON `{at, seconds, action, kind, origin, background, paused}`, newest first | `TelegramGuard.flood`/`restricted`, `status` | none |
 | `tcloud:tg_guard:resumed` | string | unix time of the last root resume; the breaker counts FloodWaits only after it | `TelegramGuard.resume` | 1 h |
 | `tcloud:tg_guard:downloads` | zset | download leases: random ticket → ms expiry (60 s, renewed per chunk); at most `downloads` members | Lua `LEASE`, `TelegramGuard.lease` | 60 s |

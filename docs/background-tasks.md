@@ -416,7 +416,8 @@ If the broker is unavailable, the pass is skipped.
 - **FloodWait.** The Telegram guard (telegram-guard.md) records it in Redis as a pause of the action class for every process;
   a short one (≤ 60 s) the client sleeps out and retries. A longer one makes uploads wait for the shared pause
   (`waiting.reason = flood_wait`, `until`) however long it is, then they continue by themselves. `PEER_FLOOD`/`FROZEN_METHOD_INVALID`
-  (account restricted) fail the task with `telegram_restricted` (telegram-guard.md, "Account restrictions").
+  (account restricted) never fail the task either: it waits (`waiting.reason = telegram_restricted`, `until` = next probe)
+  and resumes after a successful probe or a root resume (telegram-guard.md, "Account restrictions").
 - **Send quota.** Over the per-user quota a task is parked before `uploads.telegram` (`waiting.reason = send_quota`) without
   holding a worker thread; `SendQueue` in the API hands it on later (flows/uploads.md, "Telegram send quota").
 - **Telegram and ClamAV network.** `UPLOAD_RETRIES` retries with a pause of `UPLOAD_RETRY_DELAY × 2^n` (`waiting.reason = retry`).

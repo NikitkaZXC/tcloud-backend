@@ -1,4 +1,5 @@
 import asyncio
+import json
 import shutil
 import time
 import uuid
@@ -7,6 +8,7 @@ from collections import namedtuple
 import main
 from src.config import settings
 from src.infrastructure.background import MiB
+from src.infrastructure.integrations import Action, Flood
 from tests.api.conftest import (
     TELEGRAM_CONCURRENCY,
     Remote,
@@ -92,6 +94,62 @@ async def test_long_flood_wait_waits_instead_of_failing(client, telegram, storag
     cancelled = (await client.post(f"/tasks/{task_id}/cancel")).json()
     assert cancelled["cancel_requested"]
     assert (await wait_task(client, task_id))["status"] == "cancelled"
+
+
+async def waiting_code(client, task_id: str, code: str) -> dict:
+    task = {}
+    for _ in range(500):
+        task = (await client.get(f"/tasks/{task_id}")).json()
+        if (task["waiting"] or {}).get("code") == code:
+            return task
+        assert task["status"] not in ("done", "failed", "cancelled"), task
+        await asyncio.sleep(0.02)
+    raise AssertionError(task)
+
+
+async def restrict(probe_in: float) -> None:
+    guard = main.app.state.runtime.guard
+    await guard.restricted(Action.SEND, Flood.PEER_FLOOD)
+    state = await guard.restriction()
+    state["probe_at"] = time.time() + probe_in
+    await guard.redis.set(guard._key("restricted"), json.dumps(state))
+
+
+async def test_restricted_account_keeps_uploads_waiting(client, telegram, storage):
+    await restrict(3600)
+    task_id = await start_upload(client, path(storage, "a.jpg"), make_image())
+    try:
+        task = await waiting_code(client, task_id, "telegram_restricted")
+        assert task["status"] == "running"
+        assert 3500 < task["waiting"]["seconds"] <= 3600
+        status = (await client.get("/telegram/guard")).json()
+        assert status["restricted"]["kind"] == "peer_flood"
+        assert status["restricted"]["probe_at"]
+    finally:
+        await client.post(f"/tasks/{task_id}/cancel")
+    assert (await wait_task(client, task_id))["status"] == "cancelled"
+
+
+async def test_root_resume_releases_restricted_uploads(client, telegram, storage):
+    await restrict(3600)
+    task_id = await start_upload(client, path(storage, "a.jpg"), make_image())
+    await waiting_code(client, task_id, "telegram_restricted")
+    assert (await client.post("/telegram/guard/resume")).status_code == 200
+    assert (await wait_task(client, task_id))["status"] == "done"
+
+
+async def test_probe_send_resumes_waiting_uploads(client, telegram, storage):
+    await restrict(1.5)
+    ids = [
+        await start_upload(client, path(storage, f"{name}.jpg"), make_image())
+        for name in ("a", "b")
+    ]
+    await waiting_code(client, ids[0], "telegram_restricted")
+    for task_id in ids:
+        assert (await wait_task(client, task_id))["status"] == "done"
+    status = (await client.get("/telegram/guard")).json()
+    assert status["restricted"] is None and not status["breaker"]["open"]
+    assert status["actions"]["send"]["slow_until"] is not None
 
 
 async def test_network_error_retried(client, telegram, storage):

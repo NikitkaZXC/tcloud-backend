@@ -85,6 +85,9 @@ class GuardRestrictedServiceRead(BaseModel):
     kind: str
     action: str
     at: datetime
+    probe_at: datetime | None = None
+    backoff: int | None = None
+    probes: int = 0
 
 
 class GuardServiceRead(BaseModel):
@@ -110,3 +113,5 @@ class GuardConfigServiceUpdate(BaseModel):
     breaker_floods: int | None = None
     breaker_cooldown_seconds: int | None = None
     daily_upload_gb: float | None = None
+    restricted_probe_seconds: int | None = None
+    restricted_max_probe_seconds: int | None = None
