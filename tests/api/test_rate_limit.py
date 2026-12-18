@@ -123,11 +123,6 @@ async def test_over_quota_uploads_wait_on_the_server_in_order(
     assert third["status"] == "queued" and third["waiting"]["until"]
     assert 0 < third["waiting"]["seconds"] <= 60
     assert fourth["waiting"]["code"] == "send_quota"
-    limits = (await client.get("/telegram/guard")).json()["stats"]["windows"]["1"][
-        "limits"
-    ]
-    assert limits["items"]["send_quota"]["count"] == 2
-    assert limits["users"][0]["login"] == "sender"
     for index in range(3):
         response = await client.post(
             "/uploads",

@@ -94,14 +94,8 @@ async def test_daily_upload_volume_limit(client, storage, make_user):
             content=b"z" * 1500,
         )
         assert response.status_code == 202
-    limits = (await client.get("/telegram/guard")).json()["stats"]["windows"]["1"][
-        "limits"
-    ]
-    assert limits["items"]["daily_upload"]["count"] == 2
-    assert limits["users"][0]["login"] == "heavy"
-    assert limits["users"][0]["limits"] == {"daily_upload": 2}
     stats = (await client.get("/telegram/guard")).json()["stats"]
-    assert stats["limits_recent"]["daily_upload"] == 2
+    assert "limits_recent" not in stats and "limits" not in stats["windows"]["1"]
 
 
 async def test_send_quota_counts_estimated_parts(

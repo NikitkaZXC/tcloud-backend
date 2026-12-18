@@ -215,16 +215,11 @@ Defaults are in code (`GuardConfig`); root changes them at runtime for all proce
     "windows": {
       "1":  {"actions": {"send": {"used": 3, "limit": 10, "remaining": 7}, "create": {"used": 0, "limit": null, "remaining": null}, "…": "…"},
              "origins": {"api": {"total": 5, "actions": {"read": 2, "send": 3}}, "webdav": {"total": 0, "actions": {}}, "…": "…"},
-             "flood_waits": {"total": 1, "actions": {"send": 1}, "kinds": {"flood_wait": 1}},
-             "limits": {"total": 4,
-                        "items": {"pacing": {"count": 3, "wait_seconds": 7.5}, "send_quota": {"count": 1, "wait_seconds": 0}},
-                        "users": [{"user_id": "…", "login": "alice", "count": 1, "limits": {"send_quota": 1}}]}},
+             "flood_waits": {"total": 1, "actions": {"send": 1}, "kinds": {"flood_wait": 1}}},
       "30": {"…": "…"},
       "60": {"…": "…"}
     },
-    "series": {"send": [0, 0, 4, "… 60 numbers, oldest minute first, the last is the current minute"], "…": "…"},
-    "limits_series": [0, 1, 0, "… 60 numbers: hits of our limits per minute"],
-    "limits_recent": {"send_quota": 1, "pacing": 3}
+    "series": {"send": [0, 0, 4, "… 60 numbers, oldest minute first, the last is the current minute"], "…": "…"}
   },
   "actions": {
     "send":     {"limit": 20, "window": 60, "effective": 10.0, "paused_until": "2026-12-09T12:00:00Z", "slow_until": "…"},
@@ -257,7 +252,7 @@ buckets; a Redis error while counting is only logged and never fails the call. R
   minute boundary). Per class `used`; for paced classes `limit = int(effective × minutes)` and `remaining = max(limit − used, 0)`;
   `create` and `download` have `null` limits here (their budgets are `actions.create.used/limit` per 24 h and
   `actions.download.active/limit`). `origins` lists every origin (zeros included) with `total` and per-class counts;
-  `flood_waits` counts FloodWaits and restrictions by class and by `kinds`; `limits` lists our own limits that were hit (below).
+  `flood_waits` counts FloodWaits and restrictions by class and by `kinds`.
 - `series` — per class 60 per-minute counts, oldest first, for sparklines.
 
 Origins come from the context variable `ORIGIN` (`guard.origin(Origin.X)`, default `other`):
@@ -271,26 +266,6 @@ Origins come from the context variable `ORIGIN` (`guard.origin(Origin.X)`, defau
 | `previews` | `PreviewBackfill.run` |
 | `trash` | `TrashPurger.purge` |
 | `other` | everything else: Telegram events, keepalive, startup |
-
-### Our limits hit
-
-Every time one of **our** limits throttles, queues or rejects something, `guard.limit_hit(limit, user_id, seconds)` adds
-`limit:{limit}` (+ `wait:{limit}` in ms, + `user:{user_id}:{limit}`) to the same minute bucket:
-
-| Limit | Counted when | User |
-|---|---|---|
-| `pacing` | a paced call had to wait for its slot (`acquire`, ≥ 50 ms; `wait_seconds` = total waited) | — |
-| `send_quota` | an upload is parked by the per-user send quota | yes |
-| `daily_upload` | `429 daily_upload_limit` | yes |
-| `channel_create` | `429 telegram_limit` (24 h channel budget) | — |
-| `download_slots` | `503 telegram_busy` (no download slot within 60 s) | — |
-| `share_streams` | `429 rate_limited` of the per-link stream cap | — |
-| `webdav_uploads` | `503` of the per-user WebDAV upload slots | yes |
-| `torrents` | `429 too_many_torrents` | yes |
-
-Per window `limits` = `{total, items: {limit: {count, wait_seconds}}, users}`: `users` are the top 10 users by hits of
-per-user limits, with `login` resolved from the DB by the API (admins see them on the dashboard). `limits_series` has the
-per-minute totals of the last 60 minutes and `limits_recent` the counts of the last 5 minutes (the dashboard's warning row).
 
 Alerts are only on this dashboard (and `WARNING`/`ERROR`/`CRITICAL` lines in the logs).
 

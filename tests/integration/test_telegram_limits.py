@@ -10,7 +10,6 @@ from src.infrastructure.cache import RateLimitStore
 from src.infrastructure.integrations import (
     Action,
     Flood,
-    Limit,
     Origin,
     TelegramBusyError,
     TelegramDailyLimitError,
@@ -107,43 +106,15 @@ async def test_premium_wait_pauses_only_its_class_and_never_trips_the_breaker(re
     assert not (await guard.status())["breaker"]["open"]
 
 
-async def test_limit_hits_are_counted_per_window_with_top_users(redis):
+async def test_channel_create_budget_is_enforced(redis):
     guard = TelegramGuard(redis)
-    first, second = uuid.uuid4(), uuid.uuid4()
-    for _ in range(3):
-        await guard.limit_hit(Limit.SEND_QUOTA, first)
-    await guard.limit_hit(Limit.DAILY_UPLOAD, second)
-    await guard.limit_hit(Limit.PACING, seconds=1.5)
-    await guard.limit_hit(Limit.PACING, seconds=0.5)
-    stats = (await guard.status())["stats"]
-    limits = stats["windows"]["30"]["limits"]
-    assert limits["total"] == 6
-    assert limits["items"]["send_quota"] == {"count": 3, "wait_seconds": 0}
-    assert limits["items"]["pacing"] == {"count": 2, "wait_seconds": 2.0}
-    assert limits["users"] == [
-        {"user_id": str(first), "count": 3, "limits": {"send_quota": 3}},
-        {"user_id": str(second), "count": 1, "limits": {"daily_upload": 1}},
-    ]
-    assert stats["limits_recent"] == {"send_quota": 3, "daily_upload": 1, "pacing": 2}
-    assert stats["limits_series"][-1] == 6 and len(stats["limits_series"]) == 60
-
-
-async def test_our_guard_limits_are_counted(redis):
-    guard = TelegramGuard(redis)
-    await guard.update_config(
-        {"create_per_day": 1, "downloads": 1, "edit_per_minute": 600}
-    )
+    await guard.update_config({"create_per_day": 1})
     await guard.acquire(Action.CREATE)
     with pytest.raises(TelegramDailyLimitError):
         await guard.acquire(Action.CREATE)
-    for _ in range(3):
-        await guard.acquire(Action.EDIT)
-    items = (await guard.status())["stats"]["windows"]["1"]["limits"]["items"]
-    assert items["channel_create"]["count"] == 1
-    assert items["pacing"]["count"] >= 1 and items["pacing"]["wait_seconds"] > 0
 
 
-async def test_busy_download_slots_are_counted(redis, monkeypatch):
+async def test_busy_download_slots_raise_busy(redis, monkeypatch):
     from src.infrastructure.integrations.telegram import guard as guard_module
 
     monkeypatch.setattr(guard_module, "DOWNLOAD_WAIT", 0.3)
@@ -153,8 +124,6 @@ async def test_busy_download_slots_are_counted(redis, monkeypatch):
         with pytest.raises(TelegramBusyError):
             async with guard.lease():
                 pass
-    items = (await guard.status())["stats"]["windows"]["1"]["limits"]["items"]
-    assert items["download_slots"]["count"] == 1
 
 
 async def test_send_quota_take_is_atomic_and_counts_parts(redis, monkeypatch):

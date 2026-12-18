@@ -58,7 +58,6 @@ from src.infrastructure.database.repositories import (
     WebdavRepository,
 )
 from src.infrastructure.enums import Permission
-from src.infrastructure.integrations import Limit
 from src.infrastructure.security import (
     DecryptionError,
     check_available,
@@ -426,7 +425,6 @@ class WebdavService:
         owner = drive.actor.user_id
         member = await self._store.take_slot(UPLOAD_SLOTS, owner, limit)
         if member is None:
-            await self._runtime.guard.limit_hit(Limit.WEBDAV_UPLOADS, owner)
             raise WebdavBusyError(
                 f"at most {limit} WebDAV uploads at once, retry later",
                 retry_after=BUSY_RETRY,

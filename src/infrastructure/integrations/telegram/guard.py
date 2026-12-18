@@ -53,17 +53,6 @@ class Flood(StrEnum):
     FROZEN = "frozen"
 
 
-class Limit(StrEnum):
-    PACING = "pacing"
-    SEND_QUOTA = "send_quota"
-    DAILY_UPLOAD = "daily_upload"
-    CHANNEL_CREATE = "channel_create"
-    DOWNLOAD_SLOTS = "download_slots"
-    SHARE_STREAMS = "share_streams"
-    WEBDAV_UPLOADS = "webdav_uploads"
-    TORRENTS = "torrents"
-
-
 WRITES = (Action.SEND, Action.DELETE, Action.EDIT, Action.CREATE)
 PACED = (Action.SEND, Action.DELETE, Action.EDIT, Action.READ)
 DAY = 86400
@@ -77,9 +66,6 @@ GiB = 1024**3
 STATS_TTL = 3900
 STATS_MINUTES = 60
 WINDOWS = (1, 30, 60)
-RECENT_MINUTES = 5
-TOP_USERS = 10
-PACING_MIN = 0.05
 
 PROBE_HOLD = 600
 BACKGROUND: ContextVar[bool] = ContextVar("telegram_background", default=False)
@@ -194,30 +180,6 @@ def _summed(buckets: list[dict]) -> dict:
     return total
 
 
-def _limits(limits: list[dict], waits: list[dict], users: list[dict]) -> dict:
-    counts = _summed(limits)
-    waited = _summed(waits)
-    per_user: dict[str, dict[str, int]] = {}
-    for (user, limit), value in _summed(users).items():
-        entry = per_user.setdefault(user, {})
-        entry[limit] = entry.get(limit, 0) + value
-    top = sorted(
-        (
-            {"user_id": user, "count": sum(items.values()), "limits": items}
-            for user, items in per_user.items()
-        ),
-        key=lambda item: -item["count"],
-    )[:TOP_USERS]
-    return {
-        "total": sum(counts.values()),
-        "items": {
-            limit: {"count": count, "wait_seconds": waited.get(limit, 0) / 1000}
-            for limit, count in counts.items()
-        },
-        "users": top,
-    }
-
-
 class TelegramGuard:
     def __init__(self, redis: Redis | None = None) -> None:
         self._redis = redis
@@ -242,30 +204,16 @@ class TelegramGuard:
     def _stats_key(self, minute: int) -> str:
         return f"{settings.redis.PREFIX}:tg_stats:{minute}"
 
-    async def count(self, *fields: str, amounts: dict[str, int] | None = None) -> None:
+    async def count(self, *fields: str) -> None:
         key = self._stats_key(int(time.time() // 60))
         try:
             async with self.redis.pipeline(transaction=False) as pipe:
                 for field in fields:
                     pipe.hincrby(key, field, 1)
-                for field, amount in (amounts or {}).items():
-                    pipe.hincrby(key, field, amount)
                 pipe.expire(key, STATS_TTL)
                 await pipe.execute()
         except Exception as error:
             logger.warning("Telegram stats not counted: {!r}", error)
-
-    async def limit_hit(
-        self,
-        limit: Limit,
-        user_id: object | None = None,
-        seconds: float | None = None,
-    ) -> None:
-        fields = [f"limit:{limit}"]
-        if user_id is not None:
-            fields.append(f"user:{user_id}:{limit}")
-        amounts = {f"wait:{limit}": round(seconds * 1000)} if seconds else None
-        await self.count(*fields, amounts=amounts)
 
     async def stats(self, effective: dict[str, float]) -> dict:
         minute = int(time.time() // 60)
@@ -277,22 +225,12 @@ class TelegramGuard:
         origins = [dict() for _ in buckets]
         floods = [dict() for _ in buckets]
         kinds = [dict() for _ in buckets]
-        limits = [dict() for _ in buckets]
-        waits = [dict() for _ in buckets]
-        users = [dict() for _ in buckets]
         for index, bucket in enumerate(buckets):
             for field, value in bucket.items():
                 source, _, rest = field.partition(":")
                 value = int(value)
                 if source == "kind":
                     kinds[index][rest] = value
-                elif source == "limit":
-                    limits[index][rest] = value
-                elif source == "wait":
-                    waits[index][rest] = value
-                elif source == "user":
-                    user, _, limit = rest.rpartition(":")
-                    users[index][(user, limit)] = value
                 elif rest not in series:
                     continue
                 elif source == "flood":
@@ -329,15 +267,8 @@ class TelegramGuard:
                     "actions": flood_actions,
                     "kinds": _summed(kinds[start:]),
                 },
-                "limits": _limits(limits[start:], waits[start:], users[start:]),
             }
-        recent = _summed(limits[STATS_MINUTES - RECENT_MINUTES :])
-        return {
-            "windows": windows,
-            "series": series,
-            "limits_series": [sum(bucket.values()) for bucket in limits],
-            "limits_recent": recent,
-        }
+        return {"windows": windows, "series": series}
 
     async def config(self) -> GuardConfig:
         if self._config and time.monotonic() - self._config[0] < CONFIG_TTL:
@@ -397,7 +328,6 @@ class TelegramGuard:
             await self._check_pause(action)
             return
         script = self.redis.register_script(ACQUIRE)
-        paced = 0.0
         while True:
             state, wait = await script(
                 keys=[
@@ -412,14 +342,9 @@ class TelegramGuard:
             if state == 0:
                 if wait > 0:
                     await asyncio.sleep(wait / 1000)
-                    paced += wait / 1000
                     if await self.paused(action):
                         continue
-                if paced >= PACING_MIN:
-                    await self.limit_hit(Limit.PACING, seconds=paced)
                 return
-            if state == 3:
-                paced += max(wait / 1000, POLL)
             await self._blocked(action, state, wait / 1000)
 
     async def _blocked(self, action: Action, state: int, seconds: float) -> None:
@@ -451,7 +376,6 @@ class TelegramGuard:
             "tg_guard_create", config.create_per_day, DAY
         )
         if count > config.create_per_day:
-            await self.limit_hit(Limit.CHANNEL_CREATE)
             raise TelegramDailyLimitError(
                 f"at most {config.create_per_day} channels a day can be created",
                 retry_after=max(retry_after, 1),
@@ -480,7 +404,6 @@ class TelegramGuard:
             if state == 0:
                 break
             if state == 3 and time.monotonic() > deadline:
-                await self.limit_hit(Limit.DOWNLOAD_SLOTS)
                 raise TelegramBusyError(
                     "too many Telegram downloads at once, try again shortly",
                     retry_after=5,
