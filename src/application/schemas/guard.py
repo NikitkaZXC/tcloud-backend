@@ -1,5 +1,4 @@
 from datetime import datetime
-from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -49,36 +48,15 @@ class GuardFloodCountsServiceRead(GuardCountsServiceRead):
     kinds: dict[str, int] = {}
 
 
-class GuardLimitServiceRead(BaseModel):
-    count: int
-    wait_seconds: float = 0
-
-
-class GuardLimitUserServiceRead(BaseModel):
-    user_id: UUID
-    login: str | None = None
-    count: int
-    limits: dict[str, int]
-
-
-class GuardLimitsServiceRead(BaseModel):
-    total: int = 0
-    items: dict[str, GuardLimitServiceRead] = {}
-    users: list[GuardLimitUserServiceRead] = []
-
-
 class GuardWindowServiceRead(BaseModel):
     actions: dict[str, GuardUsageServiceRead]
     origins: dict[str, GuardCountsServiceRead]
     flood_waits: GuardFloodCountsServiceRead
-    limits: GuardLimitsServiceRead
 
 
 class GuardStatsServiceRead(BaseModel):
     windows: dict[str, GuardWindowServiceRead]
     series: dict[str, list[int]]
-    limits_series: list[int]
-    limits_recent: dict[str, int]
 
 
 class GuardRestrictedServiceRead(BaseModel):

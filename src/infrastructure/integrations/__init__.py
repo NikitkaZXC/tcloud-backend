@@ -13,7 +13,6 @@ from .telegram import (
     ChannelInfo,
     Flood,
     GuardConfig,
-    Limit,
     Origin,
     SentFile,
     TelegramBusyError,
@@ -48,7 +47,6 @@ from .web import DownloadFailedError, DownloadTooLargeError, UnsafeUrlError
 __all__ = [
     "Action",
     "Flood",
-    "Limit",
     "TelegramRestrictedError",
     "GuardConfig",
     "TelegramGuard",

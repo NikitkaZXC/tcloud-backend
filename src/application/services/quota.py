@@ -7,7 +7,7 @@ from src.application.schemas import Actor
 from src.config import settings
 from src.infrastructure.cache import RateLimitStore
 from src.infrastructure.enums import UserRole
-from src.infrastructure.integrations import Limit, TelegramGuard
+from src.infrastructure.integrations import TelegramGuard
 from src.infrastructure.limits import file_limit
 from src.infrastructure.security import cipher_size
 
@@ -103,7 +103,6 @@ async def check_upload_volume(
         f"upload_bytes:user:{actor.user_id}", size or 0, limit, DAY
     )
     if not allowed:
-        await guard.limit_hit(Limit.DAILY_UPLOAD, actor.user_id)
         raise DailyUploadLimitError(
             f"at most {limit} bytes can be uploaded in 24 hours",
             retry_after=max(retry_after, 1),

@@ -48,7 +48,6 @@ from src.infrastructure.enums import (
 )
 from src.infrastructure.integrations import (
     Action,
-    Limit,
     Origin,
     ScannerUnavailableError,
     SentFile,
@@ -271,7 +270,6 @@ class UploadPipeline:
             step=UploadQueue.TELEGRAM.step,
         )
         await self._store.park_send(task["id"], user_id)
-        await self._runtime.guard.limit_hit(Limit.SEND_QUOTA, user_id)
         logger.info("Task {} waits for the send quota of {}", task["id"], user_id)
         return True
 

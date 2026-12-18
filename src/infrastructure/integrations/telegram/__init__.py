@@ -24,7 +24,6 @@ from .guard import (
     Action,
     Flood,
     GuardConfig,
-    Limit,
     Origin,
     TelegramGuard,
     background,
@@ -37,7 +36,6 @@ from .schemas import Authorization, ChannelInfo, SentFile
 __all__ = [
     "Action",
     "Flood",
-    "Limit",
     "TelegramRestrictedError",
     "GuardConfig",
     "TelegramGuard",

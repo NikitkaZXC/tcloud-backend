@@ -54,7 +54,7 @@ from src.infrastructure.enums import (
     UploadQueue,
     UserRole,
 )
-from src.infrastructure.integrations import Limit, session_exists
+from src.infrastructure.integrations import session_exists
 from src.infrastructure.integrations.torrent import parse_magnet
 from src.utilities.errors import TCloudError
 from src.utilities.parsers import split_folder
@@ -94,14 +94,12 @@ class TorrentService:
             and actor.role != UserRole.ROOT
             and mine >= limits.max_per_user
         ):
-            await self._runtime.guard.limit_hit(Limit.TORRENTS, actor.user_id)
             raise TooManyTorrentsError(
                 f"you already have {mine} torrents in progress",
                 limit=limits.max_per_user,
             )
         running = await self._live(await self._store.active_ids())
         if limits.max_active and running >= limits.max_active:
-            await self._runtime.guard.limit_hit(Limit.TORRENTS, actor.user_id)
             raise TooManyTorrentsError(
                 f"{running} torrents are already in progress, try later",
                 limit=limits.max_active,

@@ -50,10 +50,7 @@ class OpenGuard:
     async def recovered(self) -> None:
         pass
 
-    async def count(self, *fields: str, amounts=None) -> None:
-        pass
-
-    async def limit_hit(self, limit, user_id=None, seconds=None) -> None:
+    async def count(self, *fields: str) -> None:
         pass
 
     @asynccontextmanager

@@ -53,11 +53,8 @@ Watch `GET /api/telegram/guard` (admins and root; the frontend dashboard):
      `restricted_max_probe_seconds`); a successful probe resumes everything at half rate. Do not press «Resume» early.
   2. Open @SpamBot from the account in the Telegram app: it says whether there is a limit, until when, and lets you appeal
      ("This is a mistake"). For a frozen account follow the in-app notice and appeal the same way.
-  3. Lower `send_per_minute`, `delete_per_minute` and `daily_upload_gb` before going on; check `floods` and «Our limits» on the
-     dashboard for what caused the burst.
+  3. Lower `send_per_minute`, `delete_per_minute` and `daily_upload_gb` before going on; check `floods` and the load statistics
+     on the dashboard for what caused the burst.
   4. If @SpamBot says the limit is lifted before the next probe, `POST /api/telegram/guard/resume` (it clears `restricted`
      at once); otherwise let the probe do it.
-- «Our limits» on the dashboard (`stats.windows.*.limits`) shows which tcloud limits were hit (pacing, send quota, daily
-  volume, channels, download slots, link streams, WebDAV, torrents) and which users hit them most. Frequent `pacing` with long
-  waits means the account works at its limit; a user always on `send_quota` uploads more than the account should take.
 - If Telegram shows a spam warning in the app, stop uploads, check @SpamBot from the account, and lower the limits.
