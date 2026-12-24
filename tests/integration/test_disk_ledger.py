@@ -29,8 +29,17 @@ def budget(store, tmp_path, min_free: int = 0) -> DiskBudget:
     return DiskBudget(tmp_path, min_free, store)
 
 
-async def synced() -> None:
-    await asyncio.sleep(0.05)
+async def until(condition) -> None:
+    async with asyncio.timeout(10):
+        while not await condition():
+            await asyncio.sleep(0.01)
+
+
+async def until_pending(process: DiskBudget, size: int) -> None:
+    async def reached() -> bool:
+        return await process.pending() == size
+
+    await until(reached)
 
 
 async def test_api_sees_worker_ciphertext(store, tmp_path, free):
@@ -103,12 +112,10 @@ async def test_half_written_download_is_not_counted_twice(store, tmp_path, free)
     worker, api = budget(store, tmp_path), budget(store, tmp_path)
     reservation = await worker.reserve(uuid7(), 0)
     reservation.update(0, 1000)
-    await synced()
-    assert await api.pending() == 1000
+    await until_pending(api, 1000)
     reservation.update(400)
     free["value"] = 600
-    await synced()
-    assert await api.pending() == 600
+    await until_pending(api, 600)
     await api.check(0)
     reservation.update(400, 1000)
     await reservation.release()
@@ -125,7 +132,11 @@ async def test_growing_reservation_fails_when_disk_runs_out(store, tmp_path, fre
 async def test_reservation_sees_other_holders_while_writing(store, tmp_path, free):
     reservation = await budget(store, tmp_path).reserve(uuid7(), 0)
     await store.reserve_disk("other", 2000, 60)
-    await synced()
+
+    async def noticed() -> bool:
+        return reservation.pending == 2000
+
+    await until(noticed)
     with pytest.raises(InsufficientStorageError):
         reservation.update(20)
     await reservation.release()
