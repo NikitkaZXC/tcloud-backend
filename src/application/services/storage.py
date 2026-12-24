@@ -10,11 +10,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.application.exception import (
     ForbiddenError,
+    PersonalStorageError,
     StorageBusyError,
-    StorageLimitError,
     StorageNotFoundError,
     StoragePhotoNotFoundError,
-    StoragesFullError,
 )
 from src.application.schemas import (
     Actor,
@@ -28,6 +27,7 @@ from src.application.services.access import (
     can_see_storage,
     manages,
     read_scopes,
+    require_admin,
     require_owner,
 )
 from src.application.services.drive import assign_name, issue_password
@@ -35,7 +35,7 @@ from src.application.services.exposure import exposure, folder_mark
 from src.application.services.temp import temp_path, write_body
 from src.config import settings
 from src.infrastructure.background import AppRuntime
-from src.infrastructure.database.models import StorageDB
+from src.infrastructure.database.models import StorageDB, UserDB
 from src.infrastructure.database.repositories import (
     StorageRepository,
     UserRepository,
@@ -92,39 +92,53 @@ class StorageService:
     async def create(
         self, actor: Actor, data: StorageServiceCreate
     ) -> StorageServiceRead:
-        if not actor.is_admin:
-            await self._repo.lock_user_storages()
-            total = settings.app.USERS_MAX_STORAGES
-            if await self._repo.count_user_owned() >= total:
-                raise StoragesFullError(
-                    "users already own the maximum number of storages, ask an admin",
-                    limit=total,
-                )
-            limit = settings.app.USER_MAX_STORAGES
-            if len(await self._repo.owned_ids(actor.user_id)) >= limit:
-                raise StorageLimitError(
-                    f"you already own {limit} storages, delete one first",
-                    limit=limit,
-                )
-        chat_id = await self._runtime.telegram.create_channel(
-            data.name, data.description or ""
+        require_admin(actor)
+        storage_id = await self._create(
+            actor.user_id, data.name, data.description or ""
         )
-        await self._runtime.store.forget_account()
-        storage = await self._repo.create(chat_id, actor.user_id)
-        await assign_name(self._session, storage, data.name)
-        await issue_password(self._session, actor.user_id, storage.id)
-        await self._session.commit()
+        return await self.get(actor, storage_id)
+
+    async def create_personal(self, user: UserDB) -> None:
+        await self._create(user.id, user.login.upper(), "", personal=True)
+
+    async def _create(
+        self, owner_id: UUID, name: str, about: str, personal: bool = False
+    ) -> UUID:
+        chat_id = await self._runtime.telegram.create_channel(name, about)
+        try:
+            await self._runtime.store.forget_account()
+            storage = await self._repo.create(chat_id, owner_id, personal)
+            await assign_name(self._session, storage, name)
+            await issue_password(self._session, owner_id, storage.id)
+            await self._session.commit()
+        except BaseException:
+            await self._drop_channel(chat_id)
+            raise
         logger.info(
-            "Storage {} created as channel {} by {}", storage.id, chat_id, actor.user_id
+            "Storage {} created as channel {} for {}", storage.id, chat_id, owner_id
         )
-        actor = actor.model_copy(update={"owned": [*actor.owned, storage.id]})
         await self.sync_folder()
-        return await self.get(actor, storage.id)
+        return storage.id
+
+    async def _drop_channel(self, chat_id: int) -> None:
+        try:
+            await self._runtime.telegram.delete_channel(chat_id)
+        except Exception:
+            logger.exception("Channel {} is left without a storage", chat_id)
 
     async def delete(self, actor: Actor, storage_id: UUID, keep_channel: bool) -> None:
-        self.check_owner(actor, storage_id)
+        require_admin(actor)
         storage = await self.get_db(storage_id)
-        if await self._runtime.store.storage_busy(storage_id):
+        if storage.personal:
+            raise PersonalStorageError(
+                "a personal storage is deleted only together with its account"
+            )
+        await self.remove(storage, keep_channel)
+        await self._session.commit()
+        await self.sync_folder()
+
+    async def remove(self, storage: StorageDB, keep_channel: bool = False) -> None:
+        if await self._runtime.store.storage_busy(storage.id):
             raise StorageBusyError(
                 "storage has uploads in progress, wait for them or cancel them"
             )
@@ -133,14 +147,12 @@ class StorageService:
             await self._runtime.store.forget_account()
         await self._runtime.store.forget_channel(storage.tg_chat_id)
         await self._repo.delete(storage)
-        await self._session.commit()
         logger.info(
             "Storage {} deleted, channel {} {}",
-            storage_id,
+            storage.id,
             storage.tg_chat_id,
             "kept" if keep_channel else "deleted",
         )
-        await self.sync_folder()
 
     async def activity(self, actor: Actor) -> list[StorageActivityServiceRead]:
         storage_ids = [
@@ -204,6 +216,10 @@ class StorageService:
         self.check_owner(actor, storage_id)
         storage = await self.get_db(storage_id)
         if data.name is not None:
+            if storage.personal:
+                raise PersonalStorageError(
+                    "a personal storage is always named after its login"
+                )
             await self._runtime.telegram.edit_title(storage.tg_chat_id, data.name)
         if data.description is not None:
             await self._runtime.telegram.edit_about(

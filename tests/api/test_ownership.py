@@ -1,12 +1,11 @@
-import asyncio
 from types import SimpleNamespace
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 
 import main
-from src.config import settings
-from tests.api.conftest import invite, path, upload, wait_task
+from tests.api.conftest import invite, own_storage, path, upload, wait_task
 from tests.factories import PDF
 
 ACTORS = [
@@ -34,11 +33,9 @@ async def world(client, make_user, remote):
     outsider = await make_user("outsider")
     reader = await make_user("reader")
     admin = await make_user("boss", "admin")
-    response = await owner.post("/storages", json={"name": "Mine"})
-    assert response.status_code == 201, response.text
-    storage = response.json()
+    storage = await own_storage(owner)
     assert storage["owner_id"] == owner.user_id
-    foreign = (await other.post("/storages", json={"name": "Theirs"})).json()
+    foreign = await own_storage(other)
     await invite(
         other,
         outsider,
@@ -208,8 +205,10 @@ async def write(world, actor: str, op: str):
     client, storage = world.clients[actor], world.storage
     target = path(storage, f"in/{actor}-{op}.txt")
     match op:
-        case "rename":
-            return await client.patch(f"/storages/{storage['id']}", json={"name": "x"})
+        case "describe":
+            return await client.patch(
+                f"/storages/{storage['id']}", json={"description": "x"}
+            )
         case "photo delete":
             return await client.delete(f"/storages/{storage['id']}/photo")
         case "photo set":
@@ -247,7 +246,7 @@ async def write(world, actor: str, op: str):
 
 
 WRITES = {
-    "rename": 200,
+    "describe": 200,
     "photo delete": 200,
     "photo set": 415,
     "folder create": 201,
@@ -306,10 +305,11 @@ async def test_batch_and_foreign_sessions_and_storage_delete(world):
         assert (await client.delete(f"/uploads/sessions/{session}")).status_code == 404
         assert (await client.get(f"/tasks/{world.docs_task}")).status_code == 404
     assert (await owner.delete(f"/uploads/sessions/{session}")).status_code == 204
-    for actor in ("other", "reader"):
+    for actor in ("other", "reader", "owner"):
         response = await world.clients[actor].delete(f"/storages/{storage['id']}")
         assert response.status_code == 403
-    assert (await owner.delete(f"/storages/{storage['id']}")).status_code == 204
+    root = world.clients["root"]
+    assert (await root.delete(f"/users/{owner.user_id}")).status_code == 204
     reader_grants = (await world.clients["reader"].get("/users/me")).json()["grants"]
     assert reader_grants == []
 
@@ -324,9 +324,9 @@ async def test_lists_and_stats_never_count_others_files(world):
     theirs = {item["id"] for item in (await other.get("/storages")).json()}
     assert theirs == {world.foreign["id"]}
     seen = {item["id"]: item for item in (await reader.get("/storages")).json()}
-    assert (
-        set(seen) == {world.storage["id"]} and seen[world.storage["id"]]["files"] == 1
-    )
+    own = await own_storage(reader)
+    assert set(seen) == {world.storage["id"], own["id"]}
+    assert seen[world.storage["id"]]["files"] == 1 and own["files"] == 0
     for client, count in ((owner, 2), (reader, 1), (other, 0)):
         found = (await client.get("/files/search", params={"q": "pdf"})).json()
         assert found["total"] == count, found
@@ -336,26 +336,11 @@ async def test_lists_and_stats_never_count_others_files(world):
     assert activity == {world.foreign["id"]}
 
 
-async def test_storage_cap_and_hourly_limit(world, monkeypatch):
-    owner = world.clients["owner"]
-    monkeypatch.setattr(settings.app, "USER_MAX_STORAGES", 2)
-    assert (await owner.post("/storages", json={"name": "Two"})).status_code == 201
-    response = await owner.post("/storages", json={"name": "Three"})
-    assert response.status_code == 409 and code(response) == "storage_limit"
-    admin = world.clients["admin"]
-    for index in range(3):
-        assert (
-            await admin.post("/storages", json={"name": f"A{index}"})
-        ).status_code == 201
-    monkeypatch.setattr(settings.app, "USER_MAX_STORAGES", 100)
-    monkeypatch.setattr(settings.rate_limit.STORAGE_CREATE_USER, "limit", 3)
-    response = await owner.post("/storages", json={"name": "Four"})
-    assert response.status_code == 429 and code(response) == "rate_limited"
-
-
-async def test_deleted_owner_leaves_storage_to_admins(world):
+async def test_deleted_owner_leaves_storage_to_admins(world, engine):
     root, storage = world.clients["root"], world.storage
     owner_id = world.clients["owner"].user_id
+    async with engine.begin() as connection:
+        await connection.execute(text("UPDATE storages SET personal = false"))
     assert (await root.delete(f"/users/{owner_id}")).status_code == 204
     found = await root.get(f"/storages/{storage['id']}")
     assert found.status_code == 200 and found.json()["owner_id"] is None
@@ -374,8 +359,6 @@ async def test_owner_grant_rules(world, client, make_user, engine):
     blocked = await make_user("blocked")
     await client.patch(f"/users/{blocked.user_id}", json={"blocked": True})
     async with engine.begin() as connection:
-        from sqlalchemy import text
-
         await connection.execute(
             text("UPDATE users SET pending = true WHERE login = 'other'")
         )
@@ -440,46 +423,3 @@ async def test_owner_grant_rules(world, client, make_user, engine):
 async def test_admin_task_still_sees_foreign_task(world):
     task = await wait_task(world.clients["admin"], world.docs_task)
     assert task["status"] == "done"
-
-
-def slow_channels(telegram, monkeypatch) -> None:
-    create = telegram.create_channel
-
-    async def slow(title: str, about: str) -> int:
-        await asyncio.sleep(0.1)
-        return await create(title, about)
-
-    monkeypatch.setattr(telegram, "create_channel", slow)
-
-
-async def test_global_cap_on_user_storages(world, telegram, monkeypatch):
-    monkeypatch.setattr(settings.app, "USERS_MAX_STORAGES", 3)
-    owner, outsider, reader, admin = (
-        world.clients[name] for name in ("owner", "outsider", "reader", "admin")
-    )
-    assert (await owner.post("/storages", json={"name": "Third"})).status_code == 201
-    response = await outsider.post("/storages", json={"name": "Over"})
-    assert response.status_code == 409 and response.json()["error"] == {
-        "code": "storages_full",
-        "message": "users already own the maximum number of storages, ask an admin",
-        "limit": 3,
-    }
-    assert (await admin.post("/storages", json={"name": "Admin"})).status_code == 201
-    monkeypatch.setattr(settings.app, "USERS_MAX_STORAGES", 4)
-    slow_channels(telegram, monkeypatch)
-    responses = await asyncio.gather(
-        outsider.post("/storages", json={"name": "Race1"}),
-        reader.post("/storages", json={"name": "Race2"}),
-    )
-    assert sorted(response.status_code for response in responses) == [201, 409]
-    assert {code(r) for r in responses if r.status_code == 409} == {"storages_full"}
-
-
-async def test_per_user_cap_is_race_safe(world, telegram, monkeypatch):
-    monkeypatch.setattr(settings.app, "USER_MAX_STORAGES", 2)
-    slow_channels(telegram, monkeypatch)
-    owner = world.clients["owner"]
-    responses = await asyncio.gather(
-        *(owner.post("/storages", json={"name": f"R{index}"}) for index in range(3))
-    )
-    assert sorted(response.status_code for response in responses) == [201, 409, 409]

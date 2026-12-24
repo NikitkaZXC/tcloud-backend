@@ -244,6 +244,15 @@ async def storage(client: AsyncClient) -> dict:
     return response.json()
 
 
+async def own_storage(client: AsyncClient) -> dict:
+    listed = (await client.get("/storages")).json()
+    return next(
+        item
+        for item in listed
+        if item["personal"] and item["owner_id"] == client.user_id
+    )
+
+
 def split(data: dict) -> dict:
     return {
         **data,

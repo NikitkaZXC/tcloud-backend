@@ -91,7 +91,7 @@ async def move_file(session: AsyncSession, actor: Actor, file: FileDB) -> UUID |
 
 async def move_folder(
     session: AsyncSession, actor: Actor, storage_id: UUID, path: str
-) -> tuple[UUID, int] | None:
+) -> tuple[UUID | None, int] | None:
     policy = await trash_policy(session, storage_id)
     if not policy.enabled:
         return None
@@ -106,8 +106,11 @@ async def move_folder(
         purge_at=datetime.now(UTC) + timedelta(days=policy.retention_days),
     )
     folders, files, size = await repo.trash_folder(storage_id, path, entry.id)
-    if not folders:
+    if path and not folders:
         raise FolderNotFoundError("folder not found")
+    if not folders and not files:
+        await session.rollback()
+        return None, 0
     entry.files, entry.size = files, size
     await session.commit()
     logger.info(
@@ -185,7 +188,7 @@ class TrashService:
                     storage_id=entry.storage_id,
                     storage_name=info.title if info else None,
                     path=join_path(entry.storage_id, entry.path),
-                    name=entry.path.rpartition("/")[2],
+                    name=entry.path.rpartition("/")[2] or (info.title if info else ""),
                     kind=entry.kind,
                     size=entry.size,
                     files=entry.files,

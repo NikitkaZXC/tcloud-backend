@@ -54,9 +54,8 @@
   unlocked, known and unknown answers take the same time. Known limits: the unknown-login counter expires 24 h after the
   last failure (a real user's counter lives until a successful sign-in), and if Redis is down unknown logins just get `401`
   (fail open).
-- Storage creation by `user` accounts is capped per user (`APP_USER_MAX_STORAGES`, `409 storage_limit`) and for all of
-  them together (`APP_USERS_MAX_STORAGES`, `409 storages_full`), on top of `STORAGE_CREATE_USER`: every storage is a channel of
-  the single Telegram account, so registered users cannot exhaust its channel limit (flows/storages.md).
+- `user` accounts cannot create or delete storages: every storage is a channel of the single Telegram account, so each account gets
+  one personal storage on approval, and only admins (under `STORAGE_CREATE_USER`) create more (flows/storages.md).
 - The port is published only on `127.0.0.1`. Postgres and ClamAV are not exposed.
 
 ## Rate limiting
@@ -91,7 +90,7 @@
 | `TELEGRAM_SEND_MINUTE_USER` | 15 / 60 s | user (except root) | Telegram messages (parts of big files count each): taken when a file is ready to go to Telegram; over it the upload is accepted and waits on the server (`waiting.code = send_quota`), never `429` (flows/uploads.md, "Telegram send quota") |
 | `TELEGRAM_SEND_DAY_USER` | 1000 / 86400 s | user (except root) | the same, per day |
 | guard `daily_upload_gb` | 50 GB / 86400 s | user (admins and root exempt; public uploads count against the link creator) | accepted upload bytes, `429 daily_upload_limit` (flows/uploads.md "Daily upload volume"); set by root with `PATCH /api/telegram/guard/config`, not `RATE_LIMIT_*` |
-| `TELEGRAM_WRITE_USER` | 60 / 600 s | user (except root, like the send quota) | one shared budget for every other Telegram write a user triggers: `PATCH /api/storages/{id}` (title/about), `PUT`/`DELETE /api/storages/{id}/photo`, `DELETE /api/storages/{id}` (channel delete), `DELETE /api/files/{id}`, `DELETE /api/folders` (`rate_limit_telegram_write`) |
+| `TELEGRAM_WRITE_USER` | 60 / 600 s | user (except root, like the send quota) | one shared budget for every other Telegram write a user triggers: `PATCH /api/storages/{id}` (title/about), `PUT`/`DELETE /api/storages/{id}/photo`, `DELETE /api/storages/{id}` (channel delete), `POST /api/storages/{id}/clear`, `DELETE /api/files/{id}`, `DELETE /api/folders` (`rate_limit_telegram_write`) |
 | `INVITE_USER` | 20 / 3600 s | user | `PUT /api/storages/{id}/grants` (invitations by login, flows/storages.md "Invitations") |
 | `STORAGE_CREATE_USER` | 5 / 3600 s | user | `POST /api/storages` (each one is a new Telegram channel; Telegram bans frequent channel creation) |
 | `ARCHIVE_USER` | 30 / 3600 s | user | `POST /api/folders/archive`, `/folders/archive/selection` |

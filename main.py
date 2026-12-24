@@ -19,6 +19,7 @@ from src.api.routes import dav_router
 from src.application.bootstrap.startup import prepare
 from src.application.services import (
     AuthService,
+    PersonalStorages,
     SendQueue,
     TaskSweeper,
     TrashPurger,
@@ -72,6 +73,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         asyncio.create_task(auth.run_sweeper()),
         asyncio.create_task(auth.run_keepalive()),
         asyncio.create_task(TrashPurger(runtime).run()),
+        asyncio.create_task(PersonalStorages(runtime).run()),
         asyncio.create_task(SendQueue(runtime).run()),
     ]
     try:
@@ -79,6 +81,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     finally:
         for sweeper in sweepers:
             sweeper.cancel()
+        await asyncio.gather(*sweepers, return_exceptions=True)
         await auth.close()
         await runtime.stop()
         await runtime.telegram.stop()

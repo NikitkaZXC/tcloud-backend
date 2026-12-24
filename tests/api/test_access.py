@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from tests.api.conftest import invite, listing, path, upload
+from tests.api.conftest import invite, listing, own_storage, path, upload
 
 
 @pytest.fixture
@@ -14,7 +14,7 @@ async def tree(client, make_user):
     stranger = await make_user("stranger")
     allowed = await client.patch(f"/users/{owner.user_id}", json={"can_share": True})
     assert allowed.status_code == 200, allowed.text
-    storage = (await owner.post("/storages", json={"name": "Tree"})).json()
+    storage = await own_storage(owner)
     files = {}
     for name in ("docs/sub/deep/a.txt", "docsx/b.txt", "top.txt", "plain/c.txt"):
         task = await upload(owner, path(storage, name), name.encode())

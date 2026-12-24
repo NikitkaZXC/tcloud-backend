@@ -6,6 +6,7 @@ from .folder import FolderService
 from .grant import GrantService
 from .guard import TelegramGuardService
 from .health import HealthService
+from .personal import PersonalStorages
 from .pipeline import UploadPipeline
 from .previews import PreviewBackfill
 from .send_queue import SendQueue
@@ -29,6 +30,7 @@ __all__ = [
     "FolderService",
     "GrantService",
     "HealthService",
+    "PersonalStorages",
     "PreviewBackfill",
     "SendQueue",
     "SettingsService",

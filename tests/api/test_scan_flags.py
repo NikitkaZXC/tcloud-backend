@@ -1,6 +1,6 @@
 import pytest
 
-from tests.api.conftest import path, upload
+from tests.api.conftest import own_storage, path, upload
 
 
 def code(response) -> str:
@@ -10,7 +10,7 @@ def code(response) -> str:
 @pytest.fixture
 async def mine(make_user):
     user = await make_user("uploader")
-    storage = (await user.post("/storages", json={"name": "Own"})).json()
+    storage = await own_storage(user)
     return user, storage
 
 

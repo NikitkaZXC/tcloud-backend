@@ -11,7 +11,7 @@ from sqlalchemy import text
 import main
 from src.config import settings
 from src.config.models import RateLimitRule
-from tests.api.conftest import invite, listing, path, settle, upload
+from tests.api.conftest import invite, listing, own_storage, path, settle, upload
 from tests.factories import make_image
 
 
@@ -38,7 +38,7 @@ async def world(client, make_user, anonymous):
     reader = await make_user("reader")
     other = await make_user("other")
     admin = await make_user("boss", "admin")
-    storage = (await owner.post("/storages", json={"name": "Shared"})).json()
+    storage = await own_storage(owner)
     files = {}
     for name in ("docs/a.txt", "docs/sub/b.txt", "secret/c.txt", "top.txt"):
         task = await upload(owner, path(storage, name), name.encode() * 3)
@@ -363,7 +363,7 @@ async def test_links_die_when_the_creator_loses_the_right_to_share(world):
     assert response.status_code == 204, response.text
     assert (await world.anonymous.get(public(owner_token))).status_code == 404
     listed = await world.root.get(f"/storages/{world.storage['id']}/shares")
-    assert listed.json() == []
+    assert listed.status_code == 404
 
 
 async def test_deleting_the_target_deletes_its_links(world):
@@ -676,7 +676,7 @@ async def test_thumbnails_of_shared_photos(world):
 
 
 async def test_files_of_other_storages_look_missing(world):
-    foreign = (await world.other.post("/storages", json={"name": "Foreign"})).json()
+    foreign = await own_storage(world.other)
     task = await upload(world.other, path(foreign, "x.txt"), b"x")
     assert task["status"] == "done", task
     token = (await share(world.owner, path=path(world.storage)))["token"]

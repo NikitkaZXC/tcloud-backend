@@ -1,7 +1,7 @@
 # Overview
 
 tcloud puts photos, videos, audio, GIFs and any other files into private Telegram channels through a user account
-(Telethon) and exposes them through a REST API. Access is per user with the roles `root` (from `.env`), `admin` and `user`; a user sees only the folders of their grants (flows/users.md).
+(Telethon) and exposes them through a REST API. Access is per user with the roles `root` (from `.env`), `admin` and `user`; a user sees only their personal storage and the folders of their grants (flows/users.md).
 
 ## Features
 

@@ -1,7 +1,7 @@
 import io
 import zipfile
 
-from tests.api.conftest import invite, path, upload, wait_task
+from tests.api.conftest import invite, own_storage, path, upload, wait_task
 
 NAMES = ("docs/a.txt", "docs/sub/b.txt", "secret/c.txt", "top.txt")
 
@@ -18,7 +18,7 @@ def names(response) -> list[str]:
 async def setup(make_user, **grant):
     owner = await make_user("owner")
     friend = await make_user("friend")
-    storage = (await owner.post("/storages", json={"name": "Box"})).json()
+    storage = await own_storage(owner)
     files = {}
     for name in NAMES:
         task = await upload(owner, path(storage, name), name.encode())

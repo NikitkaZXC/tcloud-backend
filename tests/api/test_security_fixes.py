@@ -6,11 +6,11 @@ from loguru import logger
 from pydantic import SecretStr
 
 import main
-from src.application.services import UserAuthService, UserService
+from src.application.services import StorageService, UserAuthService, UserService
 from src.config import settings
 from src.config.models import RateLimitRule
 from src.infrastructure.database.session import session_factory
-from tests.api.conftest import path, upload
+from tests.api.conftest import own_storage, path, upload
 
 
 def code(response) -> str:
@@ -28,7 +28,10 @@ async def ensure_root() -> None:
     runtime = main.app.state.runtime
     async with session_factory() as session:
         await UserService(
-            session, UserAuthService(session, runtime), runtime
+            session,
+            UserAuthService(session, runtime),
+            StorageService(session, runtime),
+            runtime,
         ).ensure_root()
 
 
@@ -82,26 +85,26 @@ async def test_telegram_writes_share_one_budget_except_root(
         settings.rate_limit, "TELEGRAM_WRITE_USER", RateLimitRule(limit=2, window=600)
     )
     user = await make_user("writer")
-    storage = (await user.post("/storages", json={"name": "Mine"})).json()
+    storage = await own_storage(user)
     file = (await upload(user, path(storage, "a.txt"), b"a"))["file"]
     url = f"/storages/{storage['id']}"
-    assert (await user.patch(url, json={"name": "x"})).status_code == 200
+    assert (await user.patch(url, json={"description": "x"})).status_code == 200
     assert (await user.delete(f"/files/{file['uuid']}")).status_code == 200
     for response in (
-        await user.patch(url, json={"name": "y"}),
+        await user.patch(url, json={"description": "y"}),
         await user.delete(f"{url}/photo"),
         await user.delete("/folders", params={"path": path(storage, "a")}),
-        await user.delete(url),
+        await user.post(f"{url}/clear"),
     ):
         assert response.status_code == 429 and code(response) == "rate_limited"
         assert int(response.headers["Retry-After"]) >= 1
     for name in ("r1", "r2", "r3"):
-        assert (await client.patch(url, json={"name": name})).status_code == 200
+        assert (await client.patch(url, json={"description": name})).status_code == 200
 
 
 async def test_sharing_needs_the_can_share_flag(client, make_user, anonymous):
     user = await make_user("sharer")
-    storage = (await user.post("/storages", json={"name": "S"})).json()
+    storage = await own_storage(user)
     target = {"path": path(storage)}
     assert (await user.get("/users/me")).json()["can_share"] is False
     response = await user.post("/shares", json=target)
@@ -128,6 +131,7 @@ async def test_approval_can_grant_sharing(client, make_user, engine):
         await connection.execute(
             text("UPDATE users SET pending = true WHERE login = 'fresh'")
         )
+        await connection.execute(text("DELETE FROM storages"))
     approved = await client.post(
         f"/users/{user.user_id}/approve", json={"can_share": True}
     )
@@ -136,6 +140,7 @@ async def test_approval_can_grant_sharing(client, make_user, engine):
         await connection.execute(
             text("UPDATE users SET pending = true WHERE login = 'fresh'")
         )
+        await connection.execute(text("DELETE FROM storages"))
     approved = await client.post(f"/users/{user.user_id}/approve")
     assert approved.status_code == 200 and approved.json()["can_share"] is False
 

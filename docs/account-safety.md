@@ -29,7 +29,8 @@ calm; this page is what the owner does around it.
   deletes in batches of 100 at `delete_per_minute`; large folder deletions or purges simply take time — let them.
 - **Do not raise the limits much.** The defaults (`send_per_minute` 20, `delete_per_minute` 30, `edit_per_minute` 10,
   `create_per_day` 10) are conservative on purpose; raise them a little at a time and watch the dashboard.
-- **Few new channels.** Every storage is a channel; creating many channels in a day is suspicious. `create_per_day` caps it.
+- **Few new channels.** Every storage is a channel; creating many channels in a day is suspicious. `create_per_day` caps it; approving or creating
+  an account creates one too.
 - **Keep channels private.** tcloud channels have no username; never make them public or post links to them.
 - **Per-user limits stay on.** The send quota (15 messages per minute, 1000 per day; over it uploads wait on the server and
   are sent later in order) and the daily upload volume (`daily_upload_gb`, 50 GB, over it uploads are refused) stop one user

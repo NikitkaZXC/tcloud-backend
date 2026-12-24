@@ -2,7 +2,12 @@ import time
 
 from loguru import logger
 
-from src.application.services import AuthService, UserAuthService, UserService
+from src.application.services import (
+    AuthService,
+    StorageService,
+    UserAuthService,
+    UserService,
+)
 from src.application.services.temp import used_files
 from src.config import settings
 from src.infrastructure.background import AppRuntime
@@ -20,7 +25,10 @@ async def prepare(runtime: AppRuntime) -> None:
     check_keys()
     async with session_factory() as session:
         await UserService(
-            session, UserAuthService(session, runtime), runtime
+            session,
+            UserAuthService(session, runtime),
+            StorageService(session, runtime),
+            runtime,
         ).ensure_root()
     if runtime.telegram.authorized:
         await AuthService(runtime).connect()

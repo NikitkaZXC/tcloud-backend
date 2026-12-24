@@ -101,6 +101,7 @@ erDiagram
         uuid id PK
         bigint tg_chat_id UK "title and photo only in Telegram"
         uuid owner_id FK "creator; NULL = admin-only"
+        boolean personal "one per account"
         text dav_name UK "WebDAV drive name, set once"
         timestamptz created_at
         timestamptz updated_at
@@ -184,7 +185,7 @@ does not exist yet and survives its deletion, and files and folders are linked b
 
 | Table | What it stores | Indexes and why |
 |---|---|---|
-| `storages` | `id`, `tg_chat_id`, `dav_name` (WebDAV drive name, a slug of the title assigned once, flows/webdav.md), `owner_id` (the user who created it, `NULL` for storages created before `0016`, connected from `TELEGRAM_CHATS` or whose owner was deleted: only admins reach those; flows/storages.md "Owners"), dates. Title, description, photo live only in Telegram | `UNIQUE(tg_chat_id)`: a channel is connected once; `UNIQUE(dav_name)`: the drive lookup on every WebDAV request and name clash checks; `ix_storages_owner_id`: the owned storages of the actor on every request, the per-user storage cap and the global cap (count of storages joined to `users` with role `user`); FK `ON DELETE SET NULL` |
+| `storages` | `id`, `tg_chat_id`, `dav_name` (WebDAV drive name, a slug of the title assigned once, flows/webdav.md), `owner_id` (the user who created it, `NULL` for storages created before `0016`, connected from `TELEGRAM_CHATS` or whose owner was deleted: only admins reach those; flows/storages.md "Owners"), `personal` (the one storage that lives and dies with its account, flows/storages.md "Personal storages"), dates. Title, description, photo live only in Telegram | `UNIQUE(tg_chat_id)`: a channel is connected once; `UNIQUE(dav_name)`: the drive lookup on every WebDAV request and name clash checks; `ix_storages_owner_id`: the owned storages of the actor on every request; partial `ux_storages_personal UNIQUE(owner_id) WHERE personal`: one personal storage per account, its lookup and the search for accounts without one; FK `ON DELETE SET NULL` |
 | `folders` | `storage_id`, `path` (`a/b/c`, without the root), `trash_id` (flows/trash.md) | partial `ux_folders_path UNIQUE(storage_id, path) WHERE trash_id IS NULL` (`0020`: a trashed folder does not block a new one with the same path); partial `ix_folders_trash (trash_id) WHERE trash_id IS NOT NULL`: restore and purge of an entry, FK cascade; `(storage_id, path text_pattern_ops)`: `LIKE 'a/%'` for child folders and recursive delete; GIN `pg_trgm` on `lower(path)`: folder search by name |
 | `users` | `login` (case-insensitive), argon2 `password_hash`, `role` (`root`/`admin`/`user`), `blocked`, `pending` (self-registered and not yet approved, flows/users.md "Registration"), `can_share` (may create and edit public share links; admins and root always may, flows/shares.md), `failed_logins`, `locked_until`, `last_login_at`, `settings` (JSONB, only keys the user set, `'{}'` means all defaults; flows/settings.md) | `ux_users_login_lower` `UNIQUE(lower(login))`: sign-in, registration and creation look logins up ignoring case, and `Bob`/`bob` cannot coexist; partial `ix_users_pending (created_at) WHERE pending`: the pending cap count and `GET /api/users?pending=true`; partial `UNIQUE(role) WHERE role = 'root'`: a single root |
 | `refresh_tokens` | `user_id`, HMAC `token_hash`, `access_jti`, user agent, IP, `signed_in_at`, `expires_at`, `revoked` | `UNIQUE(token_hash)`: lookup on refresh; `user_id`: a user's sessions, revoking all of them |
@@ -236,6 +237,7 @@ Upload tasks are not stored in the DB: the queue is RabbitMQ, status and progres
 | `0019` | `grant_invitations` (flows/storages.md "Invitations") |
 | `0020` | `trash_entries`, `files.trash_id`, `folders.trash_id` with partial `ix_*_trash`; `UNIQUE(storage_id, folder_path, name)` and `UNIQUE(storage_id, path)` replaced by partial unique indexes `ux_files_path`/`ux_folders_path` `WHERE trash_id IS NULL` (flows/trash.md); the downgrade deletes trashed rows (their Telegram messages stay) |
 | `0021` | `storages.dav_name` (unique) and `webdav_credentials` (flows/webdav.md) |
+| `0022` | `storages.personal` and partial unique `ux_storages_personal`; the oldest storage of every `user`-role owner becomes personal, the API renames it and creates missing ones (flows/storages.md "Personal storages"); the downgrade drops only the mark |
 
 New revision: `uv run alembic revision --autogenerate -m "..."`. Existing files are never edited.
 `tests/integration/test_migrations.py` checks that the models match the migrations and that everything downgrades to `base` and back.

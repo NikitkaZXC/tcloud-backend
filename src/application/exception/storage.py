@@ -19,13 +19,7 @@ class StoragePhotoNotFoundError(TCloudError):
     code = "photo_not_found"
 
 
-class StoragesFullError(TCloudError):
-    """Raised when users together already own the maximum number of storages."""
+class PersonalStorageError(TCloudError):
+    """Raised on a rename or delete of the personal storage of an account."""
 
-    code = "storages_full"
-
-
-class StorageLimitError(TCloudError):
-    """Raised when a user already owns the maximum number of storages."""
-
-    code = "storage_limit"
+    code = "personal_storage"

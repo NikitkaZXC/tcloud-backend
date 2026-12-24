@@ -21,14 +21,16 @@ def test_downgrade_and_upgrade_again(migrated: None, alembic_config: Config):
     command.check(alembic_config)
 
 
-def run_sql(statement: str) -> None:
-    async def run() -> None:
+def run_sql(statement: str) -> list:
+    async def run() -> list:
         engine = create_async_engine(settings.db.ASYNC_URL.get_secret_value())
         async with engine.begin() as connection:
-            await connection.execute(text(statement))
+            result = await connection.execute(text(statement))
+            rows = list(result.all()) if result.returns_rows else []
         await engine.dispose()
+        return rows
 
-    asyncio.run(run())
+    return asyncio.run(run())
 
 
 def test_login_case_clash_stops_the_upgrade(migrated: None, alembic_config: Config):
@@ -44,6 +46,44 @@ def test_login_case_clash_stops_the_upgrade(migrated: None, alembic_config: Conf
             command.upgrade(alembic_config, "head")
     finally:
         run_sql("DELETE FROM users WHERE lower(login) = 'bob'")
+        command.upgrade(alembic_config, "head")
+
+
+def test_oldest_storage_of_a_user_becomes_personal(
+    migrated: None, alembic_config: Config
+):
+    command.downgrade(alembic_config, "0021")
+    try:
+        run_sql(
+            "INSERT INTO users (id, login, password_hash, role, blocked, "
+            "failed_logins, created_at, updated_at) SELECT gen_random_uuid(), role, "
+            "'x', role, false, 0, now(), now() "
+            "FROM unnest(ARRAY['user', 'admin', 'root']) AS role"
+        )
+        run_sql(
+            "INSERT INTO storages (id, tg_chat_id, owner_id, created_at, updated_at) "
+            "SELECT gen_random_uuid(), row_number() OVER (ORDER BY login, age), "
+            "users.id, now() - age * interval '1 day', now() "
+            "FROM users, generate_series(1, 3) AS age"
+        )
+        run_sql(
+            "INSERT INTO storages (id, tg_chat_id, created_at, updated_at) "
+            "VALUES (gen_random_uuid(), 100, now(), now())"
+        )
+        command.upgrade(alembic_config, "head")
+        marked = run_sql(
+            "SELECT users.login, storages.created_at = "
+            "(SELECT min(created_at) FROM storages AS s WHERE s.owner_id = users.id) "
+            "FROM storages JOIN users ON users.id = owner_id WHERE personal"
+        )
+        assert marked == [("user", True)]
+        with pytest.raises(IntegrityError):
+            run_sql("UPDATE storages SET personal = true")
+        command.downgrade(alembic_config, "0021")
+        assert run_sql("SELECT count(*) FROM storages") == [(10,)]
+    finally:
+        run_sql("DELETE FROM storages")
+        run_sql("DELETE FROM users")
         command.upgrade(alembic_config, "head")
 
 

@@ -5,7 +5,7 @@ import pytest
 from sqlalchemy import text
 
 from src.config import settings
-from tests.api.conftest import path, upload
+from tests.api.conftest import own_storage, path, upload
 
 
 def code(response) -> str:
@@ -16,7 +16,7 @@ def code(response) -> str:
 async def site(client, make_user):
     owner = await make_user("owner")
     guest = await make_user("guest")
-    storage = (await owner.post("/storages", json={"name": "Home"})).json()
+    storage = await own_storage(owner)
     task = await upload(owner, path(storage, "docs/a.txt"), b"hello")
     assert task["status"] == "done", task
     return SimpleNamespace(
