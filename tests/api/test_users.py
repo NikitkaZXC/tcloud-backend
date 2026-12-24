@@ -16,6 +16,7 @@ from src.config import settings
 from tests.api.conftest import (
     build_archive,
     listing,
+    own_storage,
     path,
     start_upload,
     upload,
@@ -321,9 +322,10 @@ async def test_grants_limit_files_and_folders(client, storage, make_user):
     await upload(client, path(storage, "shared/deep/b.pdf"), PDF)
     secret = (await upload(client, path(storage, "secret/c.pdf"), PDF))["file"]
     reader = await make_user("reader", "user", {"path": path(storage, "shared")})
-    assert [item["id"] for item in (await reader.get("/storages")).json()] == [
-        storage["id"]
-    ]
+    assert {item["id"] for item in (await reader.get("/storages")).json()} == {
+        storage["id"],
+        (await own_storage(reader))["id"],
+    }
     root = await listing(reader, path(storage))
     assert [folder["path"] for folder in root["folders"]] == [path(storage, "shared")]
     assert root["files"] == []
@@ -347,7 +349,7 @@ async def test_grants_limit_files_and_folders(client, storage, make_user):
     assert response.status_code == 403
     assert (await reader.delete(f"/storages/{storage['id']}")).status_code == 403
     own = await reader.post("/storages", json={"name": "mine"})
-    assert own.status_code == 201 and own.json()["owner_id"] == reader.user_id
+    assert own.status_code == 403
 
 
 async def test_folder_only_grant_with_upload_and_delete(client, storage, make_user):
@@ -480,7 +482,7 @@ async def test_storage_stats_count_only_readable_files(client, storage, make_use
     other = (await client.post("/storages", json={"name": "other"})).json()
     await upload(client, path(other, "x.pdf"), PDF)
     listed = {item["id"]: item for item in (await user.get("/storages")).json()}
-    assert list(listed) == [storage["id"]]
+    assert set(listed) == {storage["id"], (await own_storage(user))["id"]}
     assert (listed[storage["id"]]["files"], listed[storage["id"]]["total_size"]) == (
         3,
         3 * len(PDF) + 3,

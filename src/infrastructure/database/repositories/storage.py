@@ -1,13 +1,10 @@
 from uuid import UUID
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infrastructure.database.models import FileDB, StorageDB, UserDB
 from src.infrastructure.database.repositories.like import readable
-from src.infrastructure.enums import UserRole
-
-USER_STORAGES_LOCK = 7_310_001
 
 
 class StorageRepository:
@@ -52,21 +49,23 @@ class StorageRepository:
         )
         return list(result.all())
 
-    async def lock_user_storages(self) -> None:
-        await self._session.execute(
-            text("SELECT pg_advisory_xact_lock(:key)"), {"key": USER_STORAGES_LOCK}
-        )
-
-    async def count_user_owned(self) -> int:
+    async def get_personal(self, user_id: UUID) -> StorageDB | None:
         return await self._session.scalar(
-            select(func.count())
-            .select_from(StorageDB)
-            .join(UserDB, UserDB.id == StorageDB.owner_id)
-            .where(UserDB.role == UserRole.USER)
+            select(StorageDB).where(StorageDB.owner_id == user_id, StorageDB.personal)
         )
 
-    async def create(self, chat_id: int, owner_id: UUID | None = None) -> StorageDB:
-        storage = StorageDB(tg_chat_id=chat_id, owner_id=owner_id)
+    async def personal_chats(self) -> dict[int, str]:
+        rows = await self._session.execute(
+            select(StorageDB.tg_chat_id, UserDB.login)
+            .join(UserDB, UserDB.id == StorageDB.owner_id)
+            .where(StorageDB.personal)
+        )
+        return {row[0]: row[1] for row in rows.all()}
+
+    async def create(
+        self, chat_id: int, owner_id: UUID | None = None, personal: bool = False
+    ) -> StorageDB:
+        storage = StorageDB(tg_chat_id=chat_id, owner_id=owner_id, personal=personal)
         self._session.add(storage)
         await self._session.flush()
         return storage

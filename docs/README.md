@@ -41,7 +41,7 @@ commit.** A new diagram is a ` ```mermaid ` block; before committing check that 
 |---|---|
 | [flows/users.md](flows/users.md) | users and roles; diagrams of sign-in, refresh with reuse detection and request checks (cookie or API key); grants |
 | [flows/auth.md](flows/auth.md) | Telegram sign-in through the API: three sessions, login states, what happens after sign-in, old sessions |
-| [flows/storages.md](flows/storages.md) | storages: create and delete (diagram), connecting from `.env`, the `TCloud` chat folder (diagram), channel count cache (diagram), read and write indicators |
+| [flows/storages.md](flows/storages.md) | storages: create, clear and delete (diagram), personal storages (diagram), connecting from `.env`, the `TCloud` chat folder (diagram), channel count cache (diagram), read and write indicators |
 | [flows/folders-and-files.md](flows/folders-and-files.md) | paths, folders, metadata, download with Range and decryption (diagram), archives (diagram), previews, search, delete |
 | [flows/settings.md](flows/settings.md) | user settings: tolerant read, strict `PATCH`, merge (diagram), all keys, defaults for uploads and archives |
 | [flows/trash.md](flows/trash.md) | trash: soft delete (one entry per delete), owner's setting and retention, visibility, restore with conflicts (diagram), lost messages, slow purge (diagram) |

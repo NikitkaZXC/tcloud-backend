@@ -1,9 +1,9 @@
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.infrastructure.database.models import FolderGrantDB, UserDB
+from src.infrastructure.database.models import FolderGrantDB, StorageDB, UserDB
 from src.infrastructure.enums import UserRole
 
 
@@ -74,6 +74,18 @@ class UserRepository:
         if pending is not None:
             statement = statement.where(UserDB.pending.is_(pending))
         result = await self._session.scalars(statement)
+        return list(result.all())
+
+    async def without_personal_storage(self) -> list[UUID]:
+        result = await self._session.scalars(
+            select(UserDB.id)
+            .where(
+                UserDB.role != UserRole.ROOT,
+                UserDB.pending.is_(False),
+                ~exists().where(StorageDB.owner_id == UserDB.id, StorageDB.personal),
+            )
+            .order_by(UserDB.created_at, UserDB.id)
+        )
         return list(result.all())
 
     async def create(

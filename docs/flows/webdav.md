@@ -54,7 +54,7 @@ the full drive URL.
 Every user with access to a storage has their own password for its drive (`webdav_credentials`: `user_id`,
 `storage_id`, `secret`; unique per pair; FK `CASCADE` on both). The login is the user's normal login (case-insensitive).
 
-- Created automatically for the creator of a storage and for a user when a grant is created for them (direct grant or an
+- Created automatically for the creator of a storage (the account for a personal one) and for a user when a grant is created for them (direct grant or an
   accepted invitation), and on the first `GET /api/webdav/drives/{id}/password` (older storages and users).
 - Stored encrypted, never hashed only: AES-256-GCM with `APP_ENCRYPTION_KEY` (`security.seal_secret`), the
   associated data binds it to `webdav:{user_id}:{storage_id}`, so a row copied to another user or storage does not

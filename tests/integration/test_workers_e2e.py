@@ -199,6 +199,11 @@ def finished(task: dict) -> bool:
     return task.get("status") in ("done", "failed", "cancelled")
 
 
+def prepared(task: dict) -> bool:
+    waiting = task.get("waiting") or {}
+    return waiting.get("reason") == f"queue:{UploadQueue.TELEGRAM}"
+
+
 async def file_rows(engine) -> list[FileDB]:
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as session:
@@ -207,7 +212,6 @@ async def file_rows(engine) -> list[FileDB]:
 
 async def test_high_priority_overtakes_queued_low(workers, store, storage_id):
     await workers.start(UploadQueue.PREPARE, "prepare", concurrency=4)
-    await workers.start(UploadQueue.TELEGRAM, "telegram", WORKER_TELEGRAM_DELAY="0.5")
     ids = [
         await queue_task(store, workers, storage_id, f"low{index}.jpg")
         for index in range(5)
@@ -215,13 +219,9 @@ async def test_high_priority_overtakes_queued_low(workers, store, storage_id):
     ids.append(
         await queue_task(store, workers, storage_id, "high.jpg", TaskPriority.HIGH)
     )
-    high = await wait_until(
-        store,
-        ids[-1],
-        lambda task: (task.get("waiting") or {}).get("reason")
-        == f"queue:{UploadQueue.TELEGRAM}",
-    )
+    high = [await wait_until(store, task_id, prepared) for task_id in ids][-1]
     assert (await store.positions([high]))[high["id"]] == 1
+    await workers.start(UploadQueue.TELEGRAM, "telegram")
     for task_id in ids:
         assert (await wait_until(store, task_id, finished))["status"] == "done"
     order = [event["name"] for event in workers.events("send")]
@@ -230,20 +230,16 @@ async def test_high_priority_overtakes_queued_low(workers, store, storage_id):
 
 async def test_raised_priority_moves_waiting_task_forward(workers, store, storage_id):
     await workers.start(UploadQueue.PREPARE, "prepare", concurrency=4)
-    await workers.start(UploadQueue.TELEGRAM, "telegram", WORKER_TELEGRAM_DELAY="0.5")
     ids = [
         await queue_task(store, workers, storage_id, f"low{index}.jpg")
         for index in range(6)
     ]
     last = ids[-1]
-    await wait_until(
-        store,
-        last,
-        lambda task: (task.get("waiting") or {}).get("reason")
-        == f"queue:{UploadQueue.TELEGRAM}",
-    )
+    for task_id in ids:
+        await wait_until(store, task_id, prepared)
     generation, queue = await store.requeue(last, "high", TaskPriority.HIGH.level)
     publish(workers.url, UploadQueue(queue), TaskPriority.HIGH.level, last, generation)
+    await workers.start(UploadQueue.TELEGRAM, "telegram")
     for task_id in ids:
         assert (await wait_until(store, task_id, finished))["status"] == "done"
     order = [event["name"] for event in workers.events("send")]

@@ -36,11 +36,10 @@ from .share import (
     ShareQuotaError,
 )
 from .storage import (
+    PersonalStorageError,
     StorageBusyError,
-    StorageLimitError,
     StorageNotFoundError,
     StoragePhotoNotFoundError,
-    StoragesFullError,
 )
 from .torrent import (
     TooManyTorrentsError,
@@ -169,8 +168,7 @@ __all__ = [
     "UserSessionNotFoundError",
     "UserNotPendingError",
     "UserPendingError",
-    "StorageLimitError",
-    "StoragesFullError",
+    "PersonalStorageError",
     "ScanBypassForbiddenError",
     "ShareForbiddenError",
     "ShareLinkNotFoundError",

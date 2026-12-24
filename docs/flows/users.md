@@ -8,8 +8,8 @@ A user signs in with a login and a password, there is no email.
 | Role | Who | What they can do |
 |---|---|---|
 | `root` | a single one, set by `ROOT_LOGIN` / `ROOT_PASSWORD` in `.env` | everything: Telegram sign-in (`/api/telegram`), creating and deleting admins, everything an admin can do |
-| `admin` | created by root | storages (create, delete, title, photo), all folders, files and tasks, users with the `user` role: create, block, reset password, grants, API keys; their own API keys |
-| `user` | created by root and admin, or self-registered and approved | the storages they created (up to `APP_USER_MAX_STORAGES`, full rights, grants to other users; flows/storages.md "Owners"), the folders of their grants and only their own upload tasks |
+| `admin` | created by root | storages (create, delete, title, photo), all folders, files and tasks, users with the `user` role: create, block, reset password, grants, API keys; their own API keys; has a personal storage like a `user` |
+| `user` | created by root and admin, or self-registered and approved | their personal storage (one per account, flows/storages.md "Personal storages"; full rights and grants to other users, but no rename or delete), other storages they own, the folders of their grants and only their own upload tasks; cannot create storages |
 
 An admin cannot create, change or delete another admin and cannot touch root. Root is not changed or deleted through the API:
 on every API start the root row in `users` is created or updated from `.env`. If `ROOT_PASSWORD`
@@ -147,10 +147,10 @@ work again after unblocking).
 | Request | What |
 |---|---|
 | `GET /api/users[?pending=true\|false]`, `GET /api/users/{id}` | list (optionally only pending or only approved) and detail (admin); every user has `pending` and `can_share` (also in `GET /api/users/me`) |
-| `POST /api/users/{id}/approve` `[{"can_share": false}]` | approve a self-registered user, optionally allowing public links (body optional, default `false`) → `200` user; `409 user_not_pending`, `404 user_not_found`; the same rules as `PATCH` (admin approves `user`, root approves admins, not oneself). Rejecting = `DELETE /api/users/{id}`, which frees the login |
-| `POST /api/users` `{"login", "password", "role": "user"\|"admin"}` | create; only root creates `admin` |
+| `POST /api/users/{id}/approve` `[{"can_share": false}]` | approve a self-registered user, optionally allowing public links (body optional, default `false`) → `200` user; `409 user_not_pending`, `404 user_not_found`; the same rules as `PATCH` (admin approves `user`, root approves admins, not oneself). Creates the personal storage (flows/storages.md "Personal storages"); a Telegram error (`503 telegram_unavailable`, `503 telegram_unauthorized`, `429 telegram_limit`, `409 channels_limit`, …) leaves the user pending. Rejecting = `DELETE /api/users/{id}`, which frees the login |
+| `POST /api/users` `{"login", "password", "role": "user"\|"admin"}` | create together with the personal storage (Telegram error → no user is created); only root creates `admin` |
 | `PATCH /api/users/{id}` `{"role"?, "blocked"?, "password"?, "can_share"?}` | role change, blocking, password reset: each of them terminates all the user's sessions; a role or password change also deletes the API keys; `can_share` switches the right to create public links (no logout) |
-| `DELETE /api/users/{id}` | delete together with sessions, keys and grants |
+| `DELETE /api/users/{id}` | delete together with the personal storage and its Telegram channel, sessions, keys and grants; other storages of the account stay without an owner. Uploads into the personal storage are running → `409 storage_busy`; Telegram cannot delete the channel → its error; in both cases nothing changes |
 | `GET /api/users/{id}/sessions`, `DELETE /api/users/{id}/sessions/{session_id}` | root only: list and end sessions of any user (above) |
 
 Blocking (`blocked: true`) and deletion also cancel the user's open chunked uploads: the files are deleted, the path and
@@ -213,7 +213,8 @@ sequenceDiagram
     C->>A: POST /auth/signin
     A-->>C: 403 user_pending
     M->>A: POST /users/{id}/approve
-    A->>D: pending = false
+    A->>S: approve: lock the user row, Telegram channel LOGIN, personal storage
+    S->>D: INSERT storages personal, pending = false (one commit)
     C->>A: POST /auth/signin
     A-->>C: 204 + cookies
 ```
@@ -242,7 +243,7 @@ PUT /api/users/{id}/grants
 
 What a `user` sees:
 
-- `GET /api/storages` shows only their own storages and the storages where they have grants. They create storages and change or delete only their own (flows/storages.md, "Owners").
+- `GET /api/storages` shows only their own storages and the storages where they have grants. They change only their own, creating and deleting storages is for admins (flows/storages.md, "Personal storages", "Owners").
   In `GET /api/storages/{id}` the fields `files`, `total_size`, `preview_count` and `preview_bytes` count only the files they can read
   (each file once, even if grants overlap).
 - A folder listing shows the subfolders available to them or leading to their grants. So from the storage root they can reach

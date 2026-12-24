@@ -9,7 +9,7 @@ import main
 from src.application.services.drive import slug
 from src.application.services.webdav import junk
 from src.config import settings
-from tests.api.conftest import settle
+from tests.api.conftest import own_storage, settle
 
 D = "{DAV:}"
 PROPFIND = b'<?xml version="1.0"?><D:propfind xmlns:D="DAV:"><D:allprop/></D:propfind>'
@@ -368,9 +368,7 @@ async def test_blocked_user_and_deleted_storage_lose_the_drive(
     client, storage, dav, make_user
 ):
     owner = await make_user("owner")
-    created = await owner.post("/storages", json={"name": "Mine"})
-    assert created.status_code == 201, created.text
-    mine = created.json()["id"]
+    mine = (await own_storage(owner))["id"]
     url, auth = await drive_of(owner, mine, "owner")
     assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 207
     assert (
@@ -381,7 +379,7 @@ async def test_blocked_user_and_deleted_storage_lose_the_drive(
         await client.patch(f"/users/{owner.user_id}", json={"blocked": False})
     ).status_code == 200
     assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 207
-    assert (await client.delete(f"/storages/{mine}")).status_code == 204
+    assert (await client.delete(f"/users/{owner.user_id}")).status_code == 204
     assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 401
 
 

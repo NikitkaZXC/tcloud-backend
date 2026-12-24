@@ -11,6 +11,8 @@ def escape_like(value: str) -> str:
 def folder_and_below(
     column: InstrumentedAttribute[str], folder: str
 ) -> ColumnElement[bool]:
+    if not folder:
+        return true()
     return or_(
         column == folder, column.like(escape_like(folder + "/") + "%", escape="\\")
     )
@@ -29,7 +31,7 @@ def readable(
             and_(
                 storage == storage_id,
                 (
-                    (true() if folder == "" else folder_and_below(folder_path, folder))
+                    folder_and_below(folder_path, folder)
                     if recursive
                     else folder_path == folder
                 ),

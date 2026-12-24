@@ -20,7 +20,8 @@ exactly as before.
 
 - `DELETE /api/files/{id}` (`FileService.delete`) and `DELETE /api/folders?path=` (`FolderService.delete`): rights are
   checked as before (`delete` on the folder, the whole subtree for a folder), then `move_file`/`move_folder` create the entry
-  and set `trash_id` on the rows. Any future delete path (WebDAV `DELETE`) calls the same service methods.
+  and set `trash_id` on the rows. `POST /api/storages/{id}/clear` (`FolderService.clear`) is the same delete of the storage root: one
+  `folder` entry with an empty path (`path` = `tcloud/<storage>`, `name` = the storage name), nothing is recorded for an empty storage. Any future delete path (WebDAV `DELETE`) calls the same service methods.
 - Not the trash: `on_conflict=replace` of an upload (the old version is deleted from Telegram right after the new one is
   committed, as before), `restore` with `on_conflict=replace` (the live file in the way is deleted at once), storage delete
   (the channel goes, rows and entries cascade).
@@ -28,7 +29,7 @@ exactly as before.
   version into the same row with `trash_id = NULL` (the file is live again), and that trash entry is left without the file
   (shown as `lost`, delete it forever).
 - Undo: `DELETE /api/files/{id}` answers `200 {"trash_id": "…"}` and `DELETE /api/folders` answers
-  `{path, deleted_files, trash_id}`; `trash_id` is `null` when the trash was off (nothing to undo). There is no bulk delete
+  `{path, deleted_files, trash_id}` (`POST /api/storages/{id}/clear` too); `trash_id` is `null` when the trash was off (nothing to undo). There is no bulk delete
   endpoint: a multi-select delete is one `DELETE` per item, so the client collects the returned `trash_id`s and undoes
   with `POST /api/trash/{trash_id}/restore` for each.
 

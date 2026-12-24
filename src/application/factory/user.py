@@ -25,8 +25,14 @@ def get_service_user(
     session: AsyncSession = Depends(get_session),
     runtime: AppRuntime = Depends(get_runtime),
     auth_service: UserAuthService = Depends(get_service_user_auth),
+    storage_service: StorageService = Depends(get_service_storage),
 ) -> UserService:
-    return UserService(session=session, auth_service=auth_service, runtime=runtime)
+    return UserService(
+        session=session,
+        auth_service=auth_service,
+        storage_service=storage_service,
+        runtime=runtime,
+    )
 
 
 def get_service_grant(

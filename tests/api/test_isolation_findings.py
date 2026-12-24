@@ -7,7 +7,7 @@ import pytest
 
 from src.application.services import folder as folder_module
 from src.application.services import upload as upload_module
-from tests.api.conftest import invite, path, upload, wait_task
+from tests.api.conftest import invite, own_storage, path, upload, wait_task
 
 
 def code(response) -> str:
@@ -18,7 +18,7 @@ def code(response) -> str:
 async def site(client, make_user):
     owner = await make_user("owner")
     stranger = await make_user("stranger")
-    storage = (await owner.post("/storages", json={"name": "Private"})).json()
+    storage = await own_storage(owner)
     files = {}
     for name in ("docs/a.txt", "docs/b.txt", "secret/c.txt"):
         task = await upload(owner, path(storage, name), name.encode() * 4)

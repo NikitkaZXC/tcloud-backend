@@ -9,7 +9,7 @@ import main
 from src.config import settings
 from src.infrastructure import limits
 from src.infrastructure.integrations import TelegramUnavailableError
-from tests.api.conftest import path, upload
+from tests.api.conftest import own_storage, path, upload
 from tests.factories import EXE, PDF, make_image
 
 
@@ -593,7 +593,12 @@ async def test_chat_folder_follows_root_settings_only(
         "/account/settings", json={"telegram": {"chat_folder": False}}
     )
     assert response.status_code == 200
-    assert telegram.folders == {"TCloud": [storage["telegram"]["chat_id"]]}
+    assert telegram.folders == {
+        "TCloud": [
+            storage["telegram"]["chat_id"],
+            (await own_storage(admin))["telegram"]["chat_id"],
+        ]
+    }
 
 
 async def test_chat_folder_survives_stale_root_settings(client, telegram, engine):
@@ -645,7 +650,10 @@ async def test_activity_shows_reads_and_writes(
     assert (await client.delete(f"/files/{file['uuid']}")).status_code == 200
     assert (await flags())[storage["id"]] == (False, True)
     stranger = await make_user("stranger")
-    assert (await stranger.get("/storages/activity")).json() == []
+    own = await own_storage(stranger)
+    assert (await stranger.get("/storages/activity")).json() == [
+        {"storage_id": own["id"], **idle}
+    ]
 
 
 async def test_activity_ends_soon_after_download(client, storage, monkeypatch):

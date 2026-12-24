@@ -4,7 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 import main
-from tests.api.conftest import invite, path, upload
+from tests.api.conftest import invite, own_storage, path, upload
 
 FAKE = "0190a0a0-0000-7000-8000-000000000000"
 
@@ -30,8 +30,8 @@ async def pair(client, make_user, anonymous):
             f"/users/{sharer.user_id}", json={"can_share": True}
         )
         assert allowed.status_code == 200, allowed.text
-    mine = (await alice.post("/storages", json={"name": "Alice"})).json()
-    theirs = (await bob.post("/storages", json={"name": "Bob"})).json()
+    mine = await own_storage(alice)
+    theirs = await own_storage(bob)
     files = {}
     tasks = {}
     for name in ("docs/a.txt", "docs/sub/b.txt", "secret/c.txt"):
@@ -251,4 +251,5 @@ async def test_a_demoted_admin_loses_alices_storage(pair, client, make_user, log
     demoted = await login_as("boss", "boss-password")
     response = await demoted.get(f"/files/{pair.files['secret/c.txt']}")
     assert response.status_code == 404
-    assert (await demoted.get("/storages")).json() == []
+    listed = (await demoted.get("/storages")).json()
+    assert [(item["name"], item["personal"]) for item in listed] == [("BOSS", True)]

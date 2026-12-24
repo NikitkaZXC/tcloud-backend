@@ -1,39 +1,40 @@
 # Storages
 
-A storage is a private Telegram channel (broadcast, no username and no invite links). The DB holds only our UUID, `tg_chat_id` and `owner_id` ("Owners").
+A storage is a private Telegram channel (broadcast, no username and no invite links). The DB holds only our UUID, `tg_chat_id`, `owner_id` ("Owners") and `personal` ("Personal storages").
 
 | Action | Endpoint | What happens |
 |---|---|---|
-| Create | `POST /api/storages` `{name, description?}` | any signed-in user; `CreateChannelRequest`, a DB row with `owner_id` = the creator, a response with the UUID. Non-admins only: when storages owned by `user`-role accounts together reach `APP_USERS_MAX_STORAGES` (300) → `409 storages_full` (`{"code": "storages_full", "message", "limit"}`), and a user who already owns `APP_USER_MAX_STORAGES` (3) → `409 storage_limit` (`limit`). Both are counted under one transaction-level Postgres advisory lock (`StorageRepository.lock_user_storages`, held until the commit, including the Telegram call), so parallel requests cannot pass either cap; non-admin creates are serialized system-wide, admins are never limited or locked. Every user-created storage is a channel of the one Telegram account (≈500 channels), hence the global cap. The account is already in 500 (1000 with Premium) channels and groups → `409 channels_limit`; at most `RATE_LIMIT_STORAGE_CREATE_USER` (5 per hour) per user → `429 rate_limited` |
+| Create | `POST /api/storages` `{name, description?}` | admin and root only, a `user` gets `403 forbidden` (their one storage comes with the account, "Personal storages"); `CreateChannelRequest`, a DB row with `owner_id` = the creator, a response with the UUID. The DB step fails after the channel was created → the channel is deleted again. The account is already in 500 (1000 with Premium) channels and groups → `409 channels_limit`; more than `create_per_day` (10) channels in 24 h → `429 telegram_limit` (telegram-guard.md); at most `RATE_LIMIT_STORAGE_CREATE_USER` (5 per hour) per admin → `429 rate_limited` |
 | List | `GET /api/storages` | ids from the DB + title/description/photo from Telegram (`GetFullChannel` per channel, cached in Redis for 10 min, see below); an unavailable channel → `available: false`; `files` and `total_size` (plaintext size), `preview_count` and `preview_bytes` (files with our preview in `files.thumbnail` and the sum of `octet_length(thumbnail)`) in one `GROUP BY storage_id` query over all storages, only files the user can read (as for a single storage); `access` (`{"people", "links"}`: `self`/`inside`/`null`, flows/shares.md "Who has access") for storages the caller manages, `null` otherwise and in `GET /api/storages/{id}` |
 | One | `GET /api/storages/{id}` | the same for one storage |
-| Update | `PATCH /api/storages/{id}` `{name?, description?}` (owner, admin) | `EditTitle` / `EditChatAbout`; unchanged values do not make Telegram fail |
-| Delete | `DELETE /api/storages/{id}?keep_channel=false` (owner, admin) | `204`. File and folder rows are deleted from the DB (cascade), the channel by `DeleteChannelRequest` together with all its messages, irreversibly. `keep_channel=true`: the channel with its files stays in Telegram, only the DB is detached. Uploads to the storage are running → `409 storage_busy` (wait or cancel them). The channel was already deleted by hand: the delete still goes through |
+| Update | `PATCH /api/storages/{id}` `{name?, description?}` (owner, admin) | `EditTitle` / `EditChatAbout`; unchanged values do not make Telegram fail. Any `name` for a personal storage, even the current one → `409 personal_storage`, nothing is changed; send only `description` |
+| Clear | `POST /api/storages/{id}/clear` (owner, admin) | `200 {path, deleted_files, trash_id}`, the shape of `DELETE /api/folders`: every folder and file goes to the trash as **one** entry (undo = `POST /api/trash/{trash_id}/restore`), or is deleted from Telegram at once when the storage owner's trash is off (`trash_id: null`); an empty storage → `deleted_files: 0`, `trash_id: null`. Running uploads are not touched and land after the clear, as with a folder delete. Counts towards `TELEGRAM_WRITE_USER` |
+| Delete | `DELETE /api/storages/{id}?keep_channel=false` (admin, root; others `403 forbidden`) | `204`. A personal storage → `409 personal_storage` for everyone. File and folder rows are deleted from the DB (cascade), the channel by `DeleteChannelRequest` together with all its messages, irreversibly. `keep_channel=true`: the channel with its files stays in Telegram, only the DB is detached. Uploads to the storage are running → `409 storage_busy` (wait or cancel them). The channel was already deleted by hand: the delete still goes through |
 | Photo | `PUT` / `GET` / `DELETE /api/storages/{id}/photo` (changes: owner, admin; `GET`: anyone who sees the storage) | PUT: an image body ≤ 10 MB, type check and ClamAV, non-JPEG/PNG → JPEG; GET: bytes from Telegram, cached in Redis `channel_photo:{chat_id}` for `REDIS_CACHE_TTL` (180 s, base64; "no photo" is cached too), `ETag` is a hash of the bytes, `Cache-Control: private, no-cache`, `If-None-Match` → `304`; `PUT`/`DELETE`/`PATCH` and storage deletion delete the key |
 
 ```mermaid
 sequenceDiagram
-    participant C as user (any role)
+    participant C as admin or root
     participant S as StorageService
     participant TG as Telegram (api session)
     participant DB as PostgreSQL
     participant R as Redis
     C->>S: POST /api/storages {name, description}
-    opt not admin
-        S->>DB: pg_advisory_xact_lock, count storages of user-role owners
-        S-->>C: 409 storages_full (APP_USERS_MAX_STORAGES reached)
-        S->>DB: count storages WHERE owner_id
-        S-->>C: 409 storage_limit (owns APP_USER_MAX_STORAGES)
+    opt role user
+        S-->>C: 403 forbidden
     end
     S->>TG: channels.createChannel (broadcast)
     alt CHANNELS_TOO_MUCH
         S-->>C: 409 channels_limit
     end
     S->>R: DEL account:premium, account:channels (account cache reset)
-    S->>DB: INSERT storages (tg_chat_id, owner_id), commit
+    S->>DB: INSERT storages (tg_chat_id, owner_id), commit (failed → channels.deleteChannel)
     S->>TG: sync_folder TCloud (errors only logged)
     S-->>C: 201, storage with title and photo from GetFullChannel
-    C->>S: DELETE /api/storages/{id}?keep_channel= (owner or admin, else 403)
+    C->>S: DELETE /api/storages/{id}?keep_channel= (else 403)
+    opt personal
+        S-->>C: 409 personal_storage
+    end
     S->>R: SCAN path:tcloud/{id}/* (found → 409 storage_busy)
     opt keep_channel=false
         S->>TG: channels.deleteChannel
@@ -46,16 +47,57 @@ sequenceDiagram
 
 Code: `src/application/services/storage.py`, Telegram calls: `src/infrastructure/integrations/telegram/client.py`.
 
+## Personal storages
+
+Every approved account except root (`user` and `admin`) has exactly one personal storage: `storages.personal`, at most one per
+owner by the partial unique index `ux_storages_personal` (migration `0022`). `StorageResponse.personal` tells it apart.
+
+- Created by `StorageService.create_personal` inside the transaction that approves (`POST /api/users/{id}/approve`) or creates
+  (`POST /api/users`) the account. The channel title is the login in uppercase, the description is empty, the drive name and the owner's WebDAV
+  password are set as for any storage. Telegram fails → its usual error, the user stays pending or is not created, repeat the
+  request. The DB fails after the channel was created → the channel is deleted. Parallel approvals wait on the locked user row: one
+  creates the storage, the rest get `409 user_not_pending`.
+- The name is fixed for everyone (`409 personal_storage`); description and photo change as usual. It can be cleared, but it is deleted only
+  with the account (`DELETE /api/users/{id}`): uploads in progress → `409 storage_busy` and a Telegram error → that error, both
+  leave the account as it was
+  (blocking the user first cancels their uploads and open upload sessions). Other storages of the account stay without an owner. A role change keeps it.
+- Migration `0022` marks the oldest storage of every `user`-role owner as personal. Storages of admins and root are never converted.
+
+`PersonalStorages` (a background task of the API, `services/personal.py`) brings accounts from before `0022` to this state. It runs at
+startup and then every hour (`INTERVAL`; every minute it looks again while the API Telegram session is signed out), under the Redis lock
+`job:personal_storages`, so several processes never work at once:
+
+1. creates a personal storage for every approved non-root account without one;
+2. renames personal storages whose title differs from the login in uppercase (also after a rename by hand in Telegram). An
+   unavailable channel is skipped. The WebDAV drive name stays.
+
+All calls run under `with background():` (telegram-guard.md). An error of one account is logged and the next one follows; an account-wide
+stop (FloodWait, breaker, restriction, `create_per_day`, channel limit, signed out) ends that step. What is left is retried in the next
+run, so with the default `create_per_day` of 10 a server with 50 such accounts needs about five days, and approvals share the same budget meanwhile.
+
+```mermaid
+flowchart TD
+    run["PersonalStorages.run in the API:<br/>startup, then every hour"] --> auth{"API session signed in?"}
+    auth -->|no| wait["look again in 60 s"]
+    auth -->|yes| job{"job:personal_storages taken?"}
+    job -->|yes| skip["another process works"]
+    job -->|no| missing["approved, not root,<br/>no personal storage"]
+    missing --> create["create channel LOGIN, INSERT storages personal<br/>(one failed → log, next)"]
+    create --> names["title of personal channels ≠ LOGIN → editTitle"]
+    create -. "flood, breaker, daily or channel limit" .-> names
+    names --> next["the rest: next run"]
+```
+
 ## Owners
 
-Every storage created through the API has `owner_id` = its creator (admins too). Storages from before migration `0016`,
+Every storage created through the API has `owner_id` = its creator, a personal one its account. Storages from before migration `0016`,
 connected from `TELEGRAM_CHATS` or whose owner was deleted (`ON DELETE SET NULL`) have no owner: only admin and root reach
 them. Admin and root keep full access to every storage.
 
 - The owner has full rights on their storages: `Actor.owned` (ids from one `ix_storages_owner_id` query per request, next to
   the grants) makes `access.allowed`, `read_scopes` and `can_see_storage` treat an owned storage like a recursive grant on its root
   with every right, so listings, files, uploads, search, stats, activity, archives and tasks follow without their own checks.
-- Changing, deleting and the photo of a storage need `require_owner` (owner or admin). Non-owners first go through
+- Changing, clearing and the photo of a storage need `require_owner` (owner or admin); deleting needs admin or root. Non-owners first go through
   `check_visible`: an unknown and a foreign storage both answer `403 forbidden`; a grantee who sees the storage gets
   `403` for owner actions.
 - Owners share their storages with folder grants (flows/users.md, "Folder grants"), only inside storages they own:
@@ -130,7 +172,7 @@ flowchart TD
     tg -. "any error" .-> log["warning in the log, request succeeds"]
 ```
 
-When it syncs: after a storage is created or deleted, after connecting from `TELEGRAM_CHATS` (on every startup
+When it syncs: after a storage is created or deleted (personal ones with their account included), after connecting from `TELEGRAM_CHATS` (on every startup
 and API session sign-in), when root changes `telegram.chat_folder` (`PATCH` or `DELETE /api/account/settings`).
 Any error (folder limit, flood, no session) is only a warning in the log: the request succeeds anyway. A folder changed by hand
 in Telegram is overwritten by the next sync.

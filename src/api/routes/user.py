@@ -69,7 +69,7 @@ async def get_users(
 @router.post(
     path="",
     name="users:create",
-    summary="Create a user (admin) or an admin (root)",
+    summary="Create a user (admin) or an admin (root) with a personal storage",
     status_code=status.HTTP_201_CREATED,
 )
 async def create_user(
@@ -128,7 +128,7 @@ async def update_user(
 @router.post(
     path="/{user_id}/approve",
     name="users:approve",
-    summary="Approve a self-registered user so they can sign in",
+    summary="Approve a self-registered user and create their personal storage",
     status_code=status.HTTP_200_OK,
 )
 async def approve_user(
@@ -143,7 +143,7 @@ async def approve_user(
 @router.delete(
     path="/{user_id}",
     name="users:delete",
-    summary="Delete a user with grants, keys and sessions",
+    summary="Delete a user with the personal storage, grants, keys and sessions",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_user(

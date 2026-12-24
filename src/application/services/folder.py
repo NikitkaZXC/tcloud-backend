@@ -462,6 +462,15 @@ class FolderService:
         if not path:
             raise StorageRootError("storage root cannot be deleted")
         require(actor, storage_id, path, Permission.DELETE, subtree=True)
+        return await self._delete(actor, storage_id, path)
+
+    async def clear(self, actor: Actor, storage_id: UUID) -> FolderDeleteServiceRead:
+        self._storage_service.check_owner(actor, storage_id)
+        return await self._delete(actor, storage_id, "")
+
+    async def _delete(
+        self, actor: Actor, storage_id: UUID, path: str
+    ) -> FolderDeleteServiceRead:
         storage = await self._storage_service.get_db(storage_id)
         if not await self._repo.exists(storage_id, path):
             raise FolderNotFoundError("folder not found")

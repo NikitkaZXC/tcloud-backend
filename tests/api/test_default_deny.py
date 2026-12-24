@@ -4,7 +4,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 import main
-from tests.api.conftest import invite, listing, path, upload, wait_task
+from tests.api.conftest import invite, listing, own_storage, path, upload, wait_task
 
 NAMES = ("docs/sub/deep/a.txt", "docs/b.txt", "docsx/c.txt", "top.txt", "flat/d.txt")
 
@@ -17,7 +17,7 @@ def code(response) -> str:
 async def site(client, make_user):
     owner = await make_user("owner")
     stranger = await make_user("stranger")
-    storage = (await owner.post("/storages", json={"name": "Private"})).json()
+    storage = await own_storage(owner)
     files = {}
     for name in NAMES:
         task = await upload(owner, path(storage, name), name.encode() * 4)
@@ -31,8 +31,11 @@ async def site(client, make_user):
 async def test_a_user_without_grants_gets_nothing(site):
     stranger, storage, files = site.stranger, site.storage, site.files
     sid = storage["id"]
-    assert (await stranger.get("/storages")).json() == []
-    assert (await stranger.get("/storages/activity")).json() == []
+    own = (await own_storage(stranger))["id"]
+    listed = (await stranger.get("/storages")).json()
+    active = (await stranger.get("/storages/activity")).json()
+    assert [item["id"] for item in listed] == [own]
+    assert [item["storage_id"] for item in active] == [own]
     for url in (
         f"/storages/{sid}",
         f"/storages/{sid}/photo",
@@ -120,7 +123,8 @@ async def test_api_keys_get_no_more_than_their_user(site, client):
         base_url="http://test/api",
         headers={"X-API-Key": created.json()["key"]},
     ) as keyed:
-        assert (await keyed.get("/storages")).json() == []
+        own = await own_storage(site.stranger)
+        assert (await keyed.get("/storages")).json() == [own]
         response = await keyed.get(f"/files/{site.files['top.txt']}/download")
         assert response.status_code == 404
 
@@ -139,9 +143,10 @@ async def grant(site, rest: str, **rights) -> None:
 async def test_a_subfolder_grant_opens_exactly_that_subtree(site):
     stranger, storage, files = site.stranger, site.storage, site.files
     await grant(site, "docs/sub")
-    assert [item["id"] for item in (await stranger.get("/storages")).json()] == [
-        storage["id"]
-    ]
+    assert {item["id"] for item in (await stranger.get("/storages")).json()} == {
+        storage["id"],
+        (await own_storage(stranger))["id"],
+    }
     root = await listing(stranger, path(storage))
     assert [item["name"] for item in root["items"]] == ["docs"]
     docs = await listing(stranger, path(storage, "docs"))

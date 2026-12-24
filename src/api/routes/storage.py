@@ -8,6 +8,7 @@ from src.api.dependencies import (
     rate_limit_telegram_write,
 )
 from src.api.schemas import (
+    FolderDeleteResponse,
     GrantRightsUpdate,
     InvitationResponse,
     StorageActivityResponse,
@@ -17,7 +18,11 @@ from src.api.schemas import (
     StorageResponse,
     StorageUpdate,
 )
-from src.application.factory import get_service_grant, get_service_storage
+from src.application.factory import (
+    get_service_folder,
+    get_service_grant,
+    get_service_storage,
+)
 from src.application.schemas import (
     Actor,
     GrantRightsServiceUpdate,
@@ -25,7 +30,7 @@ from src.application.schemas import (
     StorageServiceCreate,
     StorageServiceUpdate,
 )
-from src.application.services import GrantService, StorageService
+from src.application.services import FolderService, GrantService, StorageService
 from src.config import settings
 
 router = APIRouter(prefix="/storages", tags=["Storages"])
@@ -41,7 +46,7 @@ router = APIRouter(prefix="/storages", tags=["Storages"])
         )
     ],
     name="storages:create",
-    summary="Create a private Telegram channel as a storage",
+    summary="Create a private Telegram channel as a storage (admin)",
     status_code=status.HTTP_201_CREATED,
 )
 async def create_storage(
@@ -98,7 +103,7 @@ async def get_storage(
     dependencies=[Depends(rate_limit_telegram_write)],
     path="/{storage_id}",
     name="storages:update",
-    summary="Rename a storage or change its description in Telegram",
+    summary="Rename a storage (not a personal one) or change its description in Telegram",
     status_code=status.HTTP_200_OK,
 )
 async def update_storage(
@@ -115,7 +120,7 @@ async def update_storage(
     dependencies=[Depends(rate_limit_telegram_write)],
     path="/{storage_id}",
     name="storages:delete",
-    summary="Delete a storage with its files: the channel too, unless keep_channel",
+    summary="Delete a storage with its files (admin, not a personal one): the channel too, unless keep_channel",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 async def delete_storage(
@@ -125,6 +130,21 @@ async def delete_storage(
     storage_service: StorageService = Depends(get_service_storage),
 ) -> None:
     await storage_service.delete(actor, storage_id, keep_channel)
+
+
+@router.post(
+    dependencies=[Depends(rate_limit_telegram_write)],
+    path="/{storage_id}/clear",
+    name="storages:clear",
+    summary="Delete everything in a storage (to the trash when it is on; owner, admin)",
+    status_code=status.HTTP_200_OK,
+)
+async def clear_storage(
+    storage_id: UUID,
+    actor: Actor = Depends(get_actor),
+    folder_service: FolderService = Depends(get_service_folder),
+) -> FolderDeleteResponse:
+    return await folder_service.clear(actor, storage_id)
 
 
 @router.put(

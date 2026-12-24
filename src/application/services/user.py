@@ -17,12 +17,16 @@ from src.application.schemas import (
     UserServiceUpdate,
 )
 from src.application.services.access import require_admin, require_root
+from src.application.services.storage import StorageService
 from src.application.services.temp import cancel_user_sessions, cancel_user_tasks
 from src.application.services.user_auth import UserAuthService
 from src.config import settings
 from src.infrastructure.background import AppRuntime
 from src.infrastructure.database.models import UserDB
-from src.infrastructure.database.repositories import UserRepository
+from src.infrastructure.database.repositories import (
+    StorageRepository,
+    UserRepository,
+)
 from src.infrastructure.enums import UserRole
 from src.infrastructure.security import (
     PowReusedError,
@@ -36,25 +40,36 @@ GUESSABLE_ROOT_LOGINS = ("root", "admin")
 
 class UserService:
     def __init__(
-        self, session: AsyncSession, auth_service: UserAuthService, runtime: AppRuntime
+        self,
+        session: AsyncSession,
+        auth_service: UserAuthService,
+        storage_service: StorageService,
+        runtime: AppRuntime,
     ) -> None:
         self._session = session
         self._auth = auth_service
+        self._storage_service = storage_service
         self._runtime = runtime
         self._store = runtime.store
         self._repo = UserRepository(session)
+        self._storages = StorageRepository(session)
 
-    async def get_db(self, user_id: UUID) -> UserDB:
-        user = await self._repo.get_by_id(user_id)
+    async def get_db(self, user_id: UUID, lock: bool = False) -> UserDB:
+        find = self._repo.get_for_update if lock else self._repo.get_by_id
+        user = await find(user_id)
         if not user:
             raise UserNotFoundError("user not found")
         return user
 
     async def get_manageable(
-        self, actor: Actor, user_id: UUID, allow_self: bool = False
+        self,
+        actor: Actor,
+        user_id: UUID,
+        allow_self: bool = False,
+        lock: bool = False,
     ) -> UserDB:
         require_admin(actor)
-        user = await self.get_db(user_id)
+        user = await self.get_db(user_id, lock)
         if user.id == actor.user_id:
             if not allow_self:
                 raise ForbiddenError("change your own account through /api/auth")
@@ -123,10 +138,10 @@ class UserService:
             user = await self._repo.create(
                 data.login, await hash_password(data.password), data.role
             )
-            await self._session.commit()
         except IntegrityError:
             await self._session.rollback()
             raise UserExistsError(f"login {data.login} is taken") from None
+        await self._storage_service.create_personal(user)
         logger.info("User {} ({}) created by {}", user.id, user.role, actor.user_id)
         return UserServiceRead.from_db(user)
 
@@ -167,12 +182,12 @@ class UserService:
     async def approve(
         self, actor: Actor, user_id: UUID, can_share: bool = False
     ) -> UserServiceRead:
-        user = await self.get_manageable(actor, user_id)
+        user = await self.get_manageable(actor, user_id, lock=True)
         if not user.pending:
             raise UserNotPendingError("user is not waiting for approval")
         user.pending = False
         user.can_share = can_share
-        await self._session.commit()
+        await self._storage_service.create_personal(user)
         logger.info("User {} approved by {}", user.id, actor.user_id)
         return UserServiceRead.from_db(await self.get_db(user.id))
 
@@ -208,10 +223,15 @@ class UserService:
         return UserServiceRead.from_db(await self.get_db(user.id))
 
     async def delete(self, actor: Actor, user_id: UUID) -> None:
-        user = await self.get_manageable(actor, user_id)
+        user = await self.get_manageable(actor, user_id, lock=True)
+        personal = await self._storages.get_personal(user.id)
+        if personal:
+            await self._storage_service.remove(personal)
         await self._auth.revoke_all(user.id)
         await self._repo.delete(user)
         await self._session.commit()
         await cancel_user_sessions(self._store, user_id)
         await cancel_user_tasks(self._store, user_id, self._runtime.spawn)
+        if personal:
+            await self._storage_service.sync_folder()
         logger.info("User {} deleted by {}", user_id, actor.user_id)
