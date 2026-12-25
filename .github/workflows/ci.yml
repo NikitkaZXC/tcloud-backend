@@ -78,4 +78,5 @@ jobs:
         with:
           python-version: "3.14"
           enable-cache: true
-      - run: uv run --frozen pip-audit
+      # shortcut: Pillow ImageMath crash, unused here and unfixed in 13.0.0; drop the ignore once a fixed Pillow is out
+      - run: uv run --frozen pip-audit --ignore-vuln CVE-2026-137940

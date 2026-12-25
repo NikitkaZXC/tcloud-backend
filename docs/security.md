@@ -352,7 +352,7 @@ flows/torrents.md "Security and isolation".
   (43 and 24 characters). Values are hidden in settings validation errors (`hide_input_in_errors` in `src/config/base.py`).
 - RabbitMQ and Redis have no exposed ports and use passwords (`make env`); Redis holds only task statuses, not files.
   The Flower broker URL and basic auth are passed in the environment (`CELERY_BROKER_URL`, `FLOWER_BASIC_AUTH`), not in arguments.
-- Dependencies are locked in `uv.lock`, `pip-audit` runs in `make check`.
+- Dependencies are locked in `uv.lock`, `pip-audit` runs in `make check` and in CI. `CVE-2026-137940` (Pillow `ImageMath`, not used here, no fixed release yet) is ignored; drop the ignore after updating Pillow.
 - Files with `encrypt=false` and media (`send_as=media`) sit in the channels as plaintext, so the channels must be private (no username);
   this is checked when connecting from `.env`.
 
