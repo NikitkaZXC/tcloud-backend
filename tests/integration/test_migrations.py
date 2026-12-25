@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import pytest
 from alembic import command
@@ -83,6 +84,42 @@ def test_oldest_storage_of_a_user_becomes_personal(
         assert run_sql("SELECT count(*) FROM storages") == [(10,)]
     finally:
         run_sql("DELETE FROM storages")
+        run_sql("DELETE FROM users")
+        command.upgrade(alembic_config, "head")
+
+
+def test_removed_themes_become_dark_or_light(migrated: None, alembic_config: Config):
+    def themed(theme: str) -> dict:
+        return {
+            "uploads": {"priority": "high"},
+            "interface": {"theme": theme, "folder_view": "grid"},
+        }
+
+    themes = {
+        "sunset": "dark",
+        "navy": "dark",
+        "lavender": "light",
+        "clay": "light",
+        "dark": "dark",
+        "light": "light",
+        "system": "system",
+    }
+    unthemed = {"empty": {}, "no-theme": {"interface": {"folder_view": "grid"}}}
+    before = {theme: themed(theme) for theme in themes} | unthemed
+    after = {old: themed(new) for old, new in themes.items()} | unthemed
+    command.downgrade(alembic_config, "0022")
+    try:
+        run_sql(
+            "INSERT INTO users (id, login, password_hash, role, blocked, "
+            "failed_logins, settings, created_at, updated_at) "
+            "SELECT gen_random_uuid(), key, 'x', 'user', false, 0, value, now(), now() "
+            f"FROM jsonb_each('{json.dumps(before)}')"
+        )
+        command.upgrade(alembic_config, "head")
+        assert dict(run_sql("SELECT login, settings FROM users")) == after
+        command.downgrade(alembic_config, "0022")
+        assert dict(run_sql("SELECT login, settings FROM users")) == after
+    finally:
         run_sql("DELETE FROM users")
         command.upgrade(alembic_config, "head")
 

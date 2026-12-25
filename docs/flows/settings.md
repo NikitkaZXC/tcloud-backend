@@ -25,7 +25,8 @@ and key name, no values). Sign-in and `/users/me` do not break. The cleaned sett
 Removed `interface` keys from `LEGACY_INTERFACE` (`schemas/settings.py`: `activity_map`, `fx_pet`, `fx_confetti`,
 `fx_cursor`) are dropped silently on read, without a warning. The former `interface.activity_map` is migrated:
 a stored `false` adds `"activity_map"` to `dashboard_hidden` (if it is not there), `true` and other values
-simply disappear. A `PATCH` with such a key is `422`, like any unknown one. The server neither stores nor
+simply disappear. The removed themes were mapped to the remaining ones by migration `0023`: `lavender` and `clay` became
+`light`, `sunset` and `navy` became `dark`. A `PATCH` with such a key or theme is `422`, like any unknown one. The server neither stores nor
 returns achievements.
 
 ```mermaid
@@ -165,7 +166,7 @@ Response (`GET`, `PATCH`, `DELETE` share one shape; here all values are defaults
 | Key | Values | Default | What |
 |---|---|---|---|
 | `language` | `ru`, `en`, `null` | `null` | language; `null` means take it from the browser |
-| `theme` | `dark`, `light`, `system`, `sunset`, `navy`, `lavender`, `clay` | `dark` | theme; `system` follows the OS theme (the frontend picks it); `sunset`, `navy`, `lavender`, `clay` are frontend presets |
+| `theme` | `dark`, `light`, `system` | `dark` | theme; `system` follows the OS theme (the frontend picks it) |
 | `folder_view` | `list`, `grid` | `list` | folder view |
 | `sort_by` | `name`, `modified`, `uploaded`, `type`, `size` | `name` | sort in a folder |
 | `sort_order` | `asc`, `desc` | `asc` | sort direction |
