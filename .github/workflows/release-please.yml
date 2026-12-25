@@ -21,10 +21,23 @@ jobs:
       release_created: ${{ steps.release.outputs.release_created }}
       tag_name: ${{ steps.release.outputs.tag_name }}
     steps:
+      - id: bump
+        # release-please has no rollover: 1.0.9 is followed by 1.1.0 and 1.9.9 by 2.0.0 through the config chosen here
+        run: |
+          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/.release-please-manifest.json" -H "Accept: application/vnd.github.raw+json" --jq '.["."]')
+          case "$version" in
+            [0-9].9.9) config=release-please-config.major.json ;;
+            [0-9].[0-9].9) config=release-please-config.minor.json ;;
+            [0-9].[0-9].[0-9]) config=release-please-config.json ;;
+            *) echo "::error::Version $version must have single digits"; exit 1 ;;
+          esac
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          config-file: release-please-config.json
+          config-file: ${{ steps.bump.outputs.config }}
           manifest-file: .release-please-manifest.json
 
   image:

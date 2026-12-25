@@ -28,18 +28,21 @@ package in `uv.lock` and prepends the entry to `CHANGELOG.md`. Merging that PR c
 the same run then calls `release.yml` (`workflow_call`, input `tag`), because a tag pushed with `GITHUB_TOKEN` does not trigger
 other workflows. `APP_VERSION` defaults to the `pyproject.toml` version (`src/config/models/app.py`), so there is nothing else to sync.
 
-Every release bumps only the patch version (`"versioning": "always-bump-patch"` in `release-please-config.json`):
-1.0.0 → 1.0.1 → 1.0.2, whatever the commit types.
+Every part of a version is one digit, whatever the commit types: 1.0.8 → 1.0.9 → 1.1.0 → 1.1.1, and 1.9.9 → 2.0.0.
+release-please cannot do that itself, so the `bump` step reads the manifest on `main` and picks the config:
+`release-please-config.json` (patch), `release-please-config.minor.json` after `X.Y.9`, `release-please-config.major.json`
+after `X.9.9`. The three files differ only in `versioning`: change them together, CI compares them. A version with a two-digit
+part fails CI and the release job before anything is tagged.
 
 | Commit type | Release | Changelog section |
 |---|---|---|
-| `fix:` | next patch | Bug Fixes |
-| `feat:` | next patch | Features |
-| `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer | next patch | ⚠ BREAKING CHANGES |
-| `docs:`, `refactor:`, `test:`, `ci:`, `chore:` and others | none on their own (released with the next `feat`/`fix`) | hidden |
+| `fix:` | next version | Bug Fixes |
+| `feat:` | next version | Features |
+| `feat!:` / `fix!:` or a `BREAKING CHANGE:` footer | next version | ⚠ BREAKING CHANGES |
+| `docs:` | next version | Documentation |
+| `refactor:`, `test:`, `ci:`, `chore:` | none on their own (released with the next one) | hidden |
 
-To cut a minor or major release, put `Release-As: X.Y.Z` in a commit body, e.g.
-`git commit --allow-empty -m "chore: release 1.1.0" -m "Release-As: 1.1.0"`. Image build (`.github/workflows/release.yml`, from
+Image build (`.github/workflows/release.yml`, from
 release-please or on a manually pushed `v*.*.*` tag): builds the `Dockerfile` and publishes the image to
 `ghcr.io/nikitkazxc/tcloud-backend` with the tags `{version}`, `{major}.{minor}` and `latest` and OCI labels (source, MIT,
 description); the image job token gets `packages: write`, the release-please job `contents: write` + `pull-requests: write`

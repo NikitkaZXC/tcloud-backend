@@ -17,6 +17,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check single digits in the version and equal release configs
+        run: |
+          grep -qE '"[0-9]\.[0-9]\.[0-9]"' .release-please-manifest.json
+          for bump in minor major; do
+            sed "s/always-bump-patch/always-bump-$bump/" release-please-config.json | diff - "release-please-config.$bump.json"
+          done
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.14"
