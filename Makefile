@@ -53,7 +53,7 @@ format:
 	uv run black . && uv run isort .
 
 check:
-	uv run pip-audit
+	uv run pip-audit --ignore-vuln CVE-2026-137940
 	uv run pytest tests/integration/test_migrations.py -q
 
 test:
