@@ -201,6 +201,10 @@ async def test_language_back_to_browser(client):
         {"archives": {"priority": "max"}},
         {"interface": {"language": "de"}},
         {"interface": {"theme": "blue"}},
+        {"interface": {"theme": "sunset"}},
+        {"interface": {"theme": "navy"}},
+        {"interface": {"theme": "lavender"}},
+        {"interface": {"theme": "clay"}},
         {"interface": {"folder_view": "table"}},
         {"interface": {"sort_by": "owner"}},
         {"interface": {"sort_order": "up"}},
@@ -434,7 +438,7 @@ async def test_selection_archive_uses_settings(client, storage):
     assert task["priority"] == "high" and task["archive"]["format"] == "zip"
 
 
-@pytest.mark.parametrize("theme", ["system", "sunset", "navy", "lavender", "clay"])
+@pytest.mark.parametrize("theme", ["dark", "light", "system"])
 async def test_theme_values(client, theme):
     result = await patch(client, {"interface": {"theme": theme}})
     assert result["interface"]["theme"] == theme

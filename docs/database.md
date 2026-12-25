@@ -238,6 +238,7 @@ Upload tasks are not stored in the DB: the queue is RabbitMQ, status and progres
 | `0020` | `trash_entries`, `files.trash_id`, `folders.trash_id` with partial `ix_*_trash`; `UNIQUE(storage_id, folder_path, name)` and `UNIQUE(storage_id, path)` replaced by partial unique indexes `ux_files_path`/`ux_folders_path` `WHERE trash_id IS NULL` (flows/trash.md); the downgrade deletes trashed rows (their Telegram messages stay) |
 | `0021` | `storages.dav_name` (unique) and `webdav_credentials` (flows/webdav.md) |
 | `0022` | `storages.personal` and partial unique `ux_storages_personal`; the oldest storage of every `user`-role owner becomes personal, the API renames it and creates missing ones (flows/storages.md "Personal storages"); the downgrade drops only the mark |
+| `0023` | stored themes `lavender` and `clay` become `light`, `sunset` and `navy` become `dark` (flows/settings.md); the downgrade changes nothing |
 
 New revision: `uv run alembic revision --autogenerate -m "..."`. Existing files are never edited.
 `tests/integration/test_migrations.py` checks that the models match the migrations and that everything downgrades to `base` and back.
