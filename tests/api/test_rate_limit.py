@@ -116,8 +116,8 @@ async def test_over_quota_uploads_wait_on_the_server_in_order(
         )
         assert response.status_code == 202, response.text
         ids.append(response.json()["id"])
-    for task_id in ids[:2]:
-        assert (await wait_task(user, task_id))["status"] == "done"
+        if index < 2:
+            assert (await wait_task(user, ids[index]))["status"] == "done"
     third = await parked(user, ids[2])
     fourth = await parked(user, ids[3])
     assert third["status"] == "queued" and third["waiting"]["until"]
@@ -151,7 +151,8 @@ async def test_parked_upload_can_be_cancelled(client, storage, make_user, monkey
         )
         assert response.status_code == 202, response.text
         ids.append(response.json()["id"])
-    assert (await wait_task(user, ids[0]))["status"] == "done"
+        if name == "a.bin":
+            assert (await wait_task(user, ids[0]))["status"] == "done"
     waiting = (await parked(user, ids[1]))["waiting"]
     assert waiting["seconds"] > 3600
     cancelled = await user.post(f"/tasks/{ids[1]}/cancel")
