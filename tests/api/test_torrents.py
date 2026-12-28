@@ -1,9 +1,12 @@
 import asyncio
 import time
+from pathlib import Path
 
 import pytest
 
 from src.application.services import torrent_job
+from src.application.services.pipeline import UploadPipeline
+from src.infrastructure.enums import UploadQueue
 from src.infrastructure.integrations.torrent import parse_torrent
 from tests.api.conftest import listing, path, wait_task
 from tests.fakes import file_body, make_torrent
@@ -343,3 +346,169 @@ async def test_torrent_sends_run_as_background(client, storage, torrent, telegra
     for child in await children(client, added["task"]["id"]):
         assert (await wait_task(client, child["id"]))["status"] == "done"
     assert flags and all(flags)
+
+
+async def killed_in_hand_over(client, storage, torrent, monkeypatch, files):
+    import main
+
+    real = UploadPipeline.run
+
+    async def crash(self, queue, task_id, generation, redelivered):
+        if queue != UploadQueue.DOWNLOAD:
+            return await real(self, queue, task_id, generation, redelivered)
+
+    monkeypatch.setattr(UploadPipeline, "run", crash)
+    added = await add_file(client, make_torrent("k", files))
+    task_id = added["task"]["id"]
+    await start(client, task_id, path(storage, "k"))
+    monkeypatch.setattr(UploadPipeline, "run", real)
+    store = main.app.state.runtime.store
+    await store.update(task_id, claimed="uploads.download", status="running")
+    kids = [
+        await store.get(child_id)
+        for _, child_id in (await store.get(task_id))["children"]
+    ]
+    return store, task_id, kids
+
+
+async def redeliver(worker, task_id) -> None:
+    await asyncio.to_thread(
+        worker.run, UploadPipeline(worker).run(UploadQueue.DOWNLOAD, task_id, 1, True)
+    )
+
+
+def move(kid: dict, index: int, size: int) -> None:
+    Path(kid["params"]["file"]).write_bytes(file_body(index, size))
+
+
+async def test_redelivery_hands_every_file_over_once(
+    client, storage, torrent, telegram, worker, monkeypatch
+):
+    sizes = [21, 32, 43, 54]
+    store, task_id, kids = await killed_in_hand_over(
+        client,
+        storage,
+        torrent,
+        monkeypatch,
+        [([f"{size}.txt"], size) for size in sizes],
+    )
+    running, moved, unpublished, _ = kids
+    for index, kid in enumerate(kids[:3], 1):
+        move(kid, index, sizes[index - 1])
+    await store.update(
+        running["id"], status="running", claimed="uploads.prepare", waiting=None
+    )
+    await store.update(
+        unpublished["id"], waiting={"reason": "queue:uploads.prepare"}, bytes_total=None
+    )
+    handed = []
+    handoff = UploadPipeline._handoff
+
+    async def spy(self, task, queue, *args):
+        if queue == UploadQueue.PREPARE:
+            handed.append(task["id"])
+        return await handoff(self, task, queue, *args)
+
+    monkeypatch.setattr(UploadPipeline, "_handoff", spy)
+    await redeliver(worker, task_id)
+    assert sorted(handed) == sorted(kid["id"] for kid in kids[1:])
+    assert (await wait_task(client, task_id))["status"] == "done"
+    assert [item["indices"] for item in torrent.added] == [[4]]
+    for kid in kids[1:]:
+        done = await wait_task(client, kid["id"])
+        assert done["status"] == "done", done
+    assert (await store.get(running["id"]))["status"] == "running"
+    await asyncio.to_thread(
+        worker.run,
+        UploadPipeline(worker).run(UploadQueue.PREPARE, running["id"], 0, True),
+    )
+    assert (await wait_task(client, running["id"]))["status"] == "done"
+    assert sorted(item["data"] for item in telegram.messages()) == sorted(
+        file_body(index, size) for index, size in enumerate(sizes, 1)
+    )
+    assert torrent.downloads == {}
+    assert await store.reserved_bytes() == 0
+
+
+async def test_redelivery_with_every_file_moved_downloads_nothing(
+    client, storage, torrent, telegram, worker, monkeypatch
+):
+    torrent.stall = True
+    store, task_id, kids = await killed_in_hand_over(
+        client, storage, torrent, monkeypatch, [(["a"], 21), (["b"], 32)]
+    )
+    move(kids[0], 1, 21)
+    move(kids[1], 2, 32)
+    await store.update(kids[1]["id"], waiting={"reason": "broker"})
+    await redeliver(worker, task_id)
+    assert torrent.added == []
+    assert await store.reserved_bytes() == 0
+    assert (await wait_task(client, task_id))["status"] == "done"
+    for kid in kids:
+        assert (await wait_task(client, kid["id"]))["status"] == "done"
+    assert len(telegram.messages()) == 2
+
+
+async def test_message_of_a_file_handed_over_again_is_stale(
+    client, storage, torrent, telegram, worker, monkeypatch
+):
+    store, task_id, kids = await killed_in_hand_over(
+        client, storage, torrent, monkeypatch, [(["a"], 21)]
+    )
+    move(kids[0], 1, 21)
+    await store.update(kids[0]["id"], waiting={"reason": "queue:uploads.prepare"})
+    await redeliver(worker, task_id)
+    assert (await store.get(kids[0]["id"]))["generation"] == 1
+    await asyncio.to_thread(
+        worker.run,
+        UploadPipeline(worker).run(UploadQueue.PREPARE, kids[0]["id"], 0, False),
+    )
+    assert (await wait_task(client, kids[0]["id"]))["status"] == "done"
+    assert len(telegram.messages()) == 1
+
+
+async def test_kill_during_hand_over_keeps_the_download_in_the_daemon(
+    client, storage, torrent, monkeypatch
+):
+    known = []
+    handoff = UploadPipeline._handoff
+
+    async def spy(self, task, queue, *args):
+        if queue == UploadQueue.PREPARE:
+            known.append(len(torrent.downloads))
+        return await handoff(self, task, queue, *args)
+
+    monkeypatch.setattr(UploadPipeline, "_handoff", spy)
+    added = await add_file(client, make_torrent("x.txt"))
+    await start(client, added["task"]["id"], path(storage))
+    assert (await wait_task(client, added["task"]["id"]))["status"] == "done"
+    assert known == [1] and torrent.downloads == {}
+    for child in await children(client, added["task"]["id"]):
+        assert (await wait_task(client, child["id"]))["status"] == "done"
+
+
+async def test_no_disk_in_the_worker_cancels_waiting_files(
+    client, storage, worker, monkeypatch
+):
+    monkeypatch.setattr(worker.disk, "min_free", 1 << 62)
+    added = await add_file(client, make_torrent("x.txt"))
+    await start(client, added["task"]["id"], path(storage))
+    task = await wait_task(client, added["task"]["id"])
+    assert task["error"]["code"] == "insufficient_storage"
+    for child in await children(client, added["task"]["id"]):
+        assert (await wait_task(client, child["id"]))["status"] == "cancelled"
+
+
+async def test_redelivery_of_a_cancelled_torrent_hands_nothing_over(
+    client, storage, torrent, telegram, worker, monkeypatch
+):
+    store, task_id, kids = await killed_in_hand_over(
+        client, storage, torrent, monkeypatch, [(["a"], 21)]
+    )
+    move(kids[0], 1, 21)
+    await store.update(task_id, cancel=True)
+    await redeliver(worker, task_id)
+    assert (await store.get(task_id))["status"] == "cancelled"
+    assert (await store.get(kids[0]["id"]))["status"] == "cancelled"
+    assert not Path(kids[0]["params"]["file"]).exists()
+    assert telegram.messages() == []
