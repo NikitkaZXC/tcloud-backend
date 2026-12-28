@@ -235,6 +235,7 @@ class StorageService:
     ) -> StorageServiceRead:
         self.check_owner(actor, storage_id)
         storage = await self.get_db(storage_id)
+        await self._session.commit()
         path = temp_path()
         try:
             await write_body(body, path, PHOTO_MAX)
@@ -272,6 +273,7 @@ class StorageService:
         self.check_visible(actor, storage_id)
         storage = await self.get_db(storage_id)
         chat_id = storage.tg_chat_id
+        await self._session.commit()
         cached = await self._runtime.store.cached("channel_photo", chat_id)
         if cached is None:
             cached = base64.b64encode(

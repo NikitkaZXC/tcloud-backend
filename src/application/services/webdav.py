@@ -279,6 +279,7 @@ class WebdavService:
         actor = await make_actor(self._session, user)
         if not can_see_storage(actor, storage.id):
             raise WebdavAuthError("wrong drive, login or password")
+        await self._session.commit()
         return Drive(storage, actor)
 
     @staticmethod
@@ -454,6 +455,7 @@ class WebdavService:
             return None
         if pending["user"] != str(drive.actor.user_id):
             return None
+        await self._session.commit()
         task = await self._store.get(pending["task"], ("params",))
         source = Path(task["params"]["file"]) if task and task.get("params") else None
         return source if source and source.is_file() else None

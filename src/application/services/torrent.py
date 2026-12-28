@@ -135,6 +135,7 @@ class TorrentService:
     ) -> TorrentServiceRead:
         self._check_session()
         limits = await self._limits()
+        await self._session.commit()
         path = temp_path("upload.torrent")
         try:
             await write_body(body, path, limits.file_max_kb * 1024)

@@ -338,6 +338,7 @@ class UploadService:
         encrypt = task["params"]["encrypt"]
         reservation = None
         try:
+            await self._session.commit()
             async with self._store.disk_lock():
                 needed = data.size * 2 if encrypt else data.size
                 await hold_quota(self._store, actor, task["id"], needed)
@@ -457,6 +458,7 @@ class UploadService:
                     f"chunk is {size} bytes, at most {allowed} fit", limit=allowed
                 )
             await self._runtime.disk.check(size, exclude=session_id)
+            await self._session.commit()
             await append_body(body, Path(task["params"]["file"]), offset, size)
             if offset + size < task["bytes_total"]:
                 return self._session_read(

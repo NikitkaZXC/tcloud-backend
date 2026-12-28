@@ -195,6 +195,7 @@ class TaskService:
             raise ArchiveExpiredError(
                 "archive was removed from the server, build it again"
             )
+        await self._session.commit()
         return archive
 
     async def get(

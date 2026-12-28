@@ -42,6 +42,10 @@ flowchart LR
   `ReconnectingSession` (`database/session.py`, `sync_session_class` of `session_factory`) rolls the session back and
   retries that statement once on a new connection, so the first request after a DB restart does not answer `500`. Inside an
   already started transaction there is no retry (the error propagates as before).
+- **Connections during transfers**: FastAPI closes the request session only after the response is sent, so a service
+  commits (`expire_on_commit=False` keeps the loaded rows usable) before it receives a body, streams one or reads
+  media from Telegram for a download or a preview. Slow transfers therefore hold no pool connection
+  (`tests/api/test_db_connections.py`); a new streaming route must do the same.
 - **Data stores**: PostgreSQL in database.md, Redis in redis.md, RabbitMQ queues with `x-max-priority=9`.
 - **Telegram**: three sessions of one account (integrations.md, flows/auth.md).
 - **ClamAV**: `clamav/clamav:*-debian`, strict `docker/clamd.conf` (security.md).
