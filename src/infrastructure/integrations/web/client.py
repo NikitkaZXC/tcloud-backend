@@ -97,7 +97,7 @@ async def open_url(
                 extensions={"sni_hostname": host},
             )
             response = await client.send(request, stream=True)
-            if not response.is_redirect:
+            if not response.has_redirect_location:
                 break
             await response.aclose()
             url = str(parsed.join(response.headers["location"]))
@@ -116,39 +116,46 @@ async def download(
     progress: Callable[[int, int | None], None],
     expected: int | None = None,
 ) -> None:
-    async with open_url(url, headers={"Accept-Encoding": "identity"}) as response:
-        if response.status_code != 200:
-            raise DownloadFailedError(f"remote server answered {response.status_code}")
-        encoding = response.headers.get("content-encoding", "").strip().lower()
-        if encoding not in ("", "identity"):
-            raise DownloadFailedError(
-                f"remote server sent a compressed body ({encoding}), only identity is accepted"
-            )
-        try:
-            total = int(response.headers.get("content-length", "")) or None
-        except ValueError:
-            total = None
-        if expected and total and total != expected:
-            raise DownloadSizeMismatchError(
-                f"declared {expected} bytes, remote file is {total}"
-            )
-        if expected:
-            limit = min(limit, expected)
-        if total and total > limit:
-            raise DownloadTooLargeError(
-                f"file is {total} bytes, limit is {limit}", limit=limit
-            )
-        done = 0
-        with open(target, "wb") as file:
-            async for chunk in response.aiter_bytes(CHUNK):
-                done += len(chunk)
-                if done > limit:
-                    raise DownloadTooLargeError(
-                        f"file is larger than {limit} bytes", limit=limit
-                    )
-                file.write(chunk)
-                progress(done, total)
-        if expected and done != expected:
-            raise DownloadSizeMismatchError(
-                f"declared {expected} bytes, received {done}"
-            )
+    try:
+        async with open_url(url, headers={"Accept-Encoding": "identity"}) as response:
+            if response.status_code != 200:
+                raise DownloadFailedError(
+                    f"remote server answered {response.status_code}"
+                )
+            encoding = response.headers.get("content-encoding", "").strip().lower()
+            if encoding not in ("", "identity"):
+                raise DownloadFailedError(
+                    f"remote server sent a compressed body ({encoding}), only identity is accepted"
+                )
+            try:
+                total = int(response.headers.get("content-length", "")) or None
+            except ValueError:
+                total = None
+            if expected and total and total != expected:
+                raise DownloadSizeMismatchError(
+                    f"declared {expected} bytes, remote file is {total}"
+                )
+            if expected:
+                limit = min(limit, expected)
+            if total and total > limit:
+                raise DownloadTooLargeError(
+                    f"file is {total} bytes, limit is {limit}", limit=limit
+                )
+            done = 0
+            with open(target, "wb") as file:
+                async for chunk in response.aiter_bytes(CHUNK):
+                    done += len(chunk)
+                    if done > limit:
+                        raise DownloadTooLargeError(
+                            f"file is larger than {limit} bytes", limit=limit
+                        )
+                    file.write(chunk)
+                    progress(done, total)
+            if expected and done != expected:
+                raise DownloadSizeMismatchError(
+                    f"declared {expected} bytes, received {done}"
+                )
+    except (httpx.HTTPError, httpx.InvalidURL) as error:
+        raise DownloadFailedError(
+            f"request to the remote server failed ({type(error).__name__})"
+        ) from None
