@@ -2,6 +2,7 @@ import io
 import json
 import mimetypes
 import subprocess
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -241,6 +242,9 @@ def photo_fits(media: Media, size: int) -> bool:
 def to_jpeg(source: Path, target: Path) -> None:
     with Image.open(source) as image:
         check_pixels(image)
+        image.load()
+        with suppress(Exception):
+            ImageOps.exif_transpose(image, in_place=True)
         image.convert("RGB").save(target, "JPEG", quality=95)
 
 
