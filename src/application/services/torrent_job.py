@@ -1,6 +1,7 @@
 import asyncio
 import shutil
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import UUID
 
@@ -174,41 +175,58 @@ class TorrentJob:
         await asyncio.to_thread(shutil.rmtree, directory, True)
 
     async def _download(self, task: dict) -> None:
-        params = task["params"]
-        limits = await self._limits()
         gid = torrent_gid(task["id"], "download")
         directory = work_dir(task["id"])
-        directory.mkdir(parents=True, exist_ok=True)
         total = task["bytes_total"]
-        reservation = await self._runtime.disk.reserve(task["id"], params["needed"])
         await self._pipeline.stage(
             task, TaskStage.DOWNLOADING, total, step=TaskStep.DOWNLOADING
         )
         try:
+            await self._pipeline._checkpoint(task)
+            missing = []
+            async for index, child in self._not_taken(task):
+                if self._moved(child):
+                    await self._hand_over(child)
+                else:
+                    missing.append(index)
+            if missing:
+                await self._fetch(task, gid, directory, missing)
+        except BaseException:
+            await asyncio.shield(self._abort(task, gid))
+            raise
+        finally:
+            await asyncio.shield(self._drop(gid, directory))
+            await self._store.drop_disk(task["id"])
+        await self._pipeline._close(
+            task, status=TaskStatus.DONE, stage=TaskStage.DONE, bytes_done=total
+        )
+        logger.info("Torrent {} done: {} files downloaded", task["id"], len(missing))
+
+    async def _fetch(
+        self, task: dict, gid: str, directory: Path, missing: list[int]
+    ) -> None:
+        params = task["params"]
+        limits = await self._limits()
+        directory.mkdir(parents=True, exist_ok=True)
+        reservation = await self._runtime.disk.reserve(task["id"], params["needed"])
+        try:
             if await self._rpc(task, lambda: self._client.status(gid)) is None:
                 data = Path(params["file"]).read_bytes()
                 await self._rpc(
-                    task,
-                    lambda: self._client.add(gid, data, directory, params["selected"]),
+                    task, lambda: self._client.add(gid, data, directory, missing)
                 )
             files = await self._rpc(task, lambda: self._client.files(gid))
             expected = [item["size"] for item in task["torrent_files"]]
             if [int(item["length"]) for item in files] != expected:
                 raise TorrentFailedError("torrent daemon sees another file list")
-            await self._wait_done(task, gid, total, reservation, limits)
+            await self._wait_done(task, gid, task["bytes_total"], reservation, limits)
             files = await self._rpc(task, lambda: self._client.files(gid))
-            await self._client.remove(gid)
-            await self._hand_over(task, directory, files)
-        except BaseException:
-            await asyncio.shield(self._abort(task, gid))
-            raise
+            paths = {int(item["index"]): item for item in files}
+            async for index, child in self._not_taken(task):
+                if index in missing:
+                    await self._hand_over(child, directory, paths.get(index))
         finally:
             await reservation.release()
-            await asyncio.shield(self._drop(gid, directory))
-        await self._pipeline._close(
-            task, status=TaskStatus.DONE, stage=TaskStage.DONE, bytes_done=total
-        )
-        logger.info("Torrent {} done: {} files handed over", task["id"], len(files))
 
     async def _wait_done(
         self, task: dict, gid: str, total: int, reservation, limits
@@ -255,37 +273,51 @@ class TorrentJob:
             raise TorrentFailedError("downloaded file is missing or has another size")
         return source
 
-    async def _hand_over(self, task: dict, directory: Path, files: list[dict]) -> None:
-        paths = {int(item["index"]): item for item in files}
+    async def _not_taken(self, task: dict) -> AsyncIterator[tuple[int, dict]]:
         current = await self._store.get(task["id"]) or task
         for index, child_id in current.get("children") or []:
             child = await self._store.get(child_id)
             if (
-                not child
-                or child["status"] in TaskStatus.finished()
-                or child.get("cancel")
+                child
+                and child["status"] not in TaskStatus.finished()
+                and not child.get("claimed")
             ):
-                continue
-            try:
-                size = child["bytes_total"]
-                source = self._source(directory, paths.get(index), size)
-                target = Path(child["params"]["file"])
+                yield index, child
+
+    @staticmethod
+    def _moved(child: dict) -> bool:
+        target = Path(child["params"]["file"])
+        return target.is_file() and target.stat().st_size == child["params"]["size"]
+
+    async def _hand_over(
+        self, child: dict, directory: Path | None = None, entry: dict | None = None
+    ) -> None:
+        reason = (child.get("waiting") or {}).get("reason") or ""
+        if reason.startswith("queue:") and not await self._store.requeue(
+            child["id"], child["priority"], child["priority_level"]
+        ):
+            return
+        try:
+            size = child["params"]["size"]
+            target = Path(child["params"]["file"])
+            if directory:
+                source = self._source(directory, entry, size)
                 await asyncio.to_thread(shutil.move, source, target)
-                target.chmod(0o600)
-                encrypt = child["params"].get("encrypt")
-                await self._store.use_disk(
-                    child_id,
-                    child.get("user_id"),
-                    size * (2 if encrypt else 1),
-                    settings.upload.LOCK_TTL,
-                )
-                if encrypt:
-                    await self._runtime.disk.park(child_id, size)
-                await self._pipeline._handoff(
-                    child, UploadQueue.PREPARE, TaskStage.SCANNING, None
-                )
-            except Exception as error:
-                await self._pipeline.fail(child, error)
+            target.chmod(0o600)
+            encrypt = child["params"].get("encrypt")
+            await self._store.use_disk(
+                child["id"],
+                child.get("user_id"),
+                size * (2 if encrypt else 1),
+                settings.upload.LOCK_TTL,
+            )
+            if encrypt:
+                await self._runtime.disk.park(child["id"], size)
+            await self._pipeline._handoff(
+                child, UploadQueue.PREPARE, TaskStage.SCANNING, None
+            )
+        except Exception as error:
+            await self._pipeline.fail(child, error)
 
     async def _abort(self, task: dict, gid: str) -> None:
         try:

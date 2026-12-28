@@ -105,6 +105,17 @@ directory (partial data), releases the disk reservation and cancels every child 
 Children already handed over are separate uploads (cancel them one by one). Cancelling one child before completion
 just skips that file.
 
+**Redelivery** (`worker-download` was killed and RabbitMQ gives the parent's message to a worker again): the job looks
+only at unfinished children that `worker-prepare` has not claimed yet.
+
+- The whole file is already in `tmp` (same size): the child is queued for `uploads.prepare` without the torrent. If it
+  already waited for that queue, its `generation` grows first, so an earlier message is skipped as stale.
+- The file is not there: it is downloaded and moved as usual. Only these files are chosen when the download has to be
+  added to aria2 again; with none left aria2 is not used at all.
+
+The download stays in aria2 until every file is handed over, so a job killed while moving files finds it complete.
+Claimed children are never touched. When the job fails, every child still waiting for the torrent is cancelled.
+
 ### Error codes
 
 | Code | HTTP | When |
@@ -209,7 +220,8 @@ regular file (not a symlink) and has exactly the expected size; anything else fa
 
 aria2 needs no Python bindings (no compiled packages), takes a caller-chosen `gid` (`1…`/`2…` + 15 hex of the task
 id), so a redelivered Celery message re-attaches to the running download instead of adding it twice; after an aria2
-restart the download is added again into the same directory and resumes from its `.aria2` control files.
+restart the download is added again (only the files still missing) into the same directory and resumes from its
+`.aria2` control files.
 
 ## Deployment
 
