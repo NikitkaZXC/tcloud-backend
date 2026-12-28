@@ -1,3 +1,4 @@
+import asyncio
 import time
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ from sqlalchemy import text
 
 import main
 from src.config import settings
+from src.infrastructure.security import hash_secret
 from src.infrastructure.security import jwt as tokens
 
 ACCESS = settings.jwt.ACCESS_TOKEN_TYPE
@@ -100,3 +102,71 @@ async def test_unknown_api_key_and_refresh(anonymous):
     assert (await anonymous.post("/auth/refresh")).status_code == 401
     anonymous.cookies.clear()
     assert (await anonymous.post("/auth/refresh")).status_code == 401
+
+
+async def add_expired(engine, user_id: str, token_hash: str) -> None:
+    async with engine.begin() as connection:
+        await connection.execute(
+            text(
+                "INSERT INTO refresh_tokens (id, user_id, token_hash, access_jti, "
+                "signed_in_at, expires_at, revoked) VALUES (gen_random_uuid(), "
+                ":user_id, :token_hash, gen_random_uuid(), now() - interval '31 days', "
+                "now() - interval '1 day', true)"
+            ),
+            {"user_id": user_id, "token_hash": token_hash},
+        )
+
+
+async def token_rows(engine, user_id: str) -> list[tuple[str, bool]]:
+    async with engine.connect() as connection:
+        rows = await connection.execute(
+            text(
+                "SELECT token_hash, revoked FROM refresh_tokens "
+                "WHERE user_id = :user_id ORDER BY revoked DESC, token_hash"
+            ),
+            {"user_id": user_id},
+        )
+        return [tuple(row) for row in rows]
+
+
+async def test_refresh_removes_only_own_expired_tokens(make_user, engine):
+    user = await make_user("tidy")
+    other = await make_user("messy")
+    await add_expired(engine, user.user_id, "own-expired")
+    await add_expired(engine, other.user_id, "foreign-expired")
+    foreign = await token_rows(engine, other.user_id)
+    old = user.cookies[REFRESH]
+
+    assert (await user.post("/auth/refresh")).status_code == 204
+
+    rows = await token_rows(engine, user.user_id)
+    assert rows == [
+        (hash_secret(old), True),
+        (hash_secret(user.cookies[REFRESH]), False),
+    ]
+    assert await token_rows(engine, other.user_id) == foreign
+    assert len((await user.get("/auth/sessions")).json()) == 1
+
+    user.cookies.clear()
+    user.cookies.set(REFRESH, old)
+    reused = await user.post("/auth/refresh")
+    assert reused.status_code == 401
+    assert reused.json()["error"]["code"] == "invalid_refresh_token"
+    assert all(revoked for _, revoked in await token_rows(engine, user.user_id))
+
+
+async def test_refresh_does_not_wait_for_a_locked_expired_token(make_user, engine):
+    user = await make_user("busy")
+    await add_expired(engine, user.user_id, "locked-expired")
+    async with engine.begin() as connection:
+        await connection.execute(
+            text(
+                "SELECT id FROM refresh_tokens "
+                "WHERE token_hash = 'locked-expired' FOR UPDATE"
+            )
+        )
+        async with asyncio.timeout(5):
+            assert (await user.post("/auth/refresh")).status_code == 204
+    assert len(await token_rows(engine, user.user_id)) == 3
+    assert (await user.post("/auth/refresh")).status_code == 204
+    assert "locked-expired" not in dict(await token_rows(engine, user.user_id))
