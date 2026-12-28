@@ -24,23 +24,6 @@ def send_rules(actor: Actor, public: bool = False) -> tuple:
     )
 
 
-def _send_hits(
-    actor: Actor, public: bool, parts: int, minute_parts: int | None
-) -> list[tuple]:
-    return [
-        (
-            scope,
-            rule,
-            (
-                minute_parts
-                if minute_parts is not None and scope == "telegram_send_minute"
-                else parts
-            ),
-        )
-        for scope, rule in send_rules(actor, public)
-    ]
-
-
 def send_parts(size: int | None, encrypt: bool) -> int:
     if not size:
         return 1
@@ -72,12 +55,11 @@ async def record_send(
     actor: Actor,
     public: bool = False,
     parts: int = 1,
-    minute_parts: int | None = None,
 ) -> None:
-    for scope, rule, hits in _send_hits(actor, public, parts, minute_parts):
+    for scope, rule in send_rules(actor, public):
         try:
             await limits.hit(
-                f"{scope}:user:{actor.user_id}", rule.limit, rule.window, True, hits
+                f"{scope}:user:{actor.user_id}", rule.limit, rule.window, True, parts
             )
         except Exception:
             logger.exception("Telegram send quota not recorded: scope={}", scope)

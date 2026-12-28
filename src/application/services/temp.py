@@ -48,7 +48,6 @@ async def append_body(
     target: Path,
     offset: int,
     size: int,
-    progress: Callable[[int], None] | None = None,
 ) -> None:
     with open(target, "r+b") as file:
         file.truncate(offset)
@@ -62,8 +61,6 @@ async def append_body(
                         f"chunk is larger than {size} bytes", limit=size
                     )
                 file.write(chunk)
-                if progress:
-                    progress(done)
             if done != size:
                 raise SizeMismatchError(f"declared {size} bytes, received {done}")
         except BaseException:
