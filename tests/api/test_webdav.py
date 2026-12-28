@@ -316,6 +316,77 @@ async def test_move_onto_an_ancestor_is_refused(
         assert (await dav.get(url + path, auth=auth)).content == path.encode()
 
 
+@pytest.mark.parametrize("overwrite", [True, False])
+async def test_folder_move_replaces_colliding_grants_and_invitations(
+    client, storage, root_drive, dav, make_user, overwrite
+):
+    url, auth = root_drive
+    root = f"tcloud/{storage['id']}"
+    for folder in ("a", "a/sub") + (("b", "b/sub") if overwrite else ()):
+        assert (await dav.request("MKCOL", url + folder, auth=auth)).status_code == 201
+    assert (await put(dav, url, auth, "a/new.txt", b"new")).status_code == 201
+    assert (await put(dav, url, auth, "a/sub/deep.txt", b"deep")).status_code == 201
+    if overwrite:
+        assert (await put(dav, url, auth, "b/old.txt", b"old")).status_code == 201
+    await settle(main.app.state.runtime.store)
+
+    def rights(folder: str, full: bool) -> dict:
+        return {
+            "path": f"{root}/{folder}",
+            "recursive": full,
+            "can_read": True,
+            "can_upload": full,
+            "can_delete": full,
+        }
+
+    both = [
+        rights("a", False),
+        rights("a/sub", False),
+        rights("b", True),
+        rights("b/sub", True),
+    ]
+    bob = await make_user("bob", "user", *both)
+    carol = await make_user("carol", "user", rights("b", True))
+    for login in ("guest", "other"):
+        for body in both if login == "guest" else both[2:3]:
+            invited = await client.put(
+                f"/storages/{storage['id']}/grants", json={"login": login, **body}
+            )
+            assert invited.status_code == 202, invited.text
+
+    moved = await dav.request(
+        "MOVE", url + "a", auth=auth, headers={"Destination": url + "b"}
+    )
+    assert moved.status_code == (204 if overwrite else 201), moved.text
+
+    def found(items: list[dict]) -> list[dict]:
+        return sorted(
+            ({key: item[key] for key in both[0]} for item in items),
+            key=lambda item: item["path"],
+        )
+
+    narrow = [rights("b", False), rights("b/sub", False)]
+    wide = [rights("b", True)]
+    for user, expected in ((bob, narrow), (carol, wide)):
+        grants = (await client.get(f"/users/{user.user_id}/grants")).json()
+        assert found(grants) == expected
+    invitations = (await client.get(f"/storages/{storage['id']}/invitations")).json()
+    for login, expected in (("guest", narrow), ("other", wide)):
+        assert (
+            found([item for item in invitations if item["login"] == login]) == expected
+        )
+    assert set(await listing(dav, url, auth)) == {url, url + "b/"}
+    assert set(await listing(dav, url, auth, "b/")) == {
+        url + "b/",
+        url + "b/new.txt",
+        url + "b/sub/",
+    }
+    assert (await dav.get(url + "b/new.txt", auth=auth)).content == b"new"
+    assert (await dav.get(url + "b/sub/deep.txt", auth=auth)).content == b"deep"
+    trashed = (await client.get("/trash")).json()["items"]
+    assert [item["path"] for item in trashed] == ([f"{root}/b"] if overwrite else [])
+
+
 async def test_lock_flow(client, root_drive, dav):
     url, auth = root_drive
     locked = await dav.request("LOCK", url + "note.txt", auth=auth, content=LOCKINFO)
