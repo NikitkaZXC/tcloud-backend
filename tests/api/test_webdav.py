@@ -6,9 +6,12 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 import main
+from src.application.services import StorageService
 from src.application.services.drive import slug
 from src.application.services.webdav import junk
 from src.config import settings
+from src.infrastructure.database.session import session_factory
+from src.infrastructure.integrations import TelegramUnavailableError
 from tests.api.conftest import own_storage, settle
 
 D = "{DAV:}"
@@ -126,6 +129,40 @@ async def test_drive_names_are_stable_slugs_and_passwords_regenerate(
     assert (await dav.request("PROPFIND", url, auth=auth)).status_code == 401
     new_auth = ("ROOT", fresh.json()["password"])
     assert (await dav.request("PROPFIND", url, auth=new_auth)).status_code == 207
+
+
+async def test_drive_is_named_only_once_its_title_is_known(
+    client, telegram, storage, monkeypatch
+):
+    runtime = main.app.state.runtime
+    chats = [telegram.add_channel("Видео"), telegram.add_channel("!!!")]
+    async with session_factory() as session:
+        await StorageService(session, runtime).connect_chats(chats)
+    await runtime.store.forget_channel(storage["telegram"]["chat_id"])
+
+    async def down(chat_ids):
+        raise TelegramUnavailableError("network is down")
+
+    with monkeypatch.context() as outage:
+        outage.setattr(telegram, "channels", down)
+        listed = await client.get("/webdav/drives")
+        assert listed.status_code == 200, listed.text
+        assert [item["name"] for item in listed.json()] == ["фото"]
+        ids = [
+            item["id"]
+            for item in (await client.get("/storages")).json()
+            if item["id"] != storage["id"]
+        ]
+        assert len(ids) == 2
+        for storage_id in ids:
+            secret = await client.get(f"/webdav/drives/{storage_id}/password")
+            assert secret.status_code == 200, secret.text
+    drives = (await client.get("/webdav/drives")).json()
+    assert {item["name"]: item["title"] for item in drives} == {
+        "фото": "Фото",
+        "видео": "Видео",
+        "storage": "!!!",
+    }
 
 
 async def test_put_is_pending_then_done_and_range_get(client, storage, root_drive, dav):
