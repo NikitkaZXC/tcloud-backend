@@ -89,6 +89,7 @@ WAIT_KINDS = {
     errors.SlowModeWaitError: Flood.SLOWMODE_WAIT,
 }
 DEFAULT_FLOOD_SECONDS = 60
+FLOOD_RETRIES = 3
 
 
 def flood_seconds(error: Exception) -> int:
@@ -820,21 +821,31 @@ class TelegramClient:
 
     @translate_errors
     async def iter_media(self, media, offset: int, length: int) -> AsyncIterator[bytes]:
-        start = offset - offset % CHUNK
-        skip = offset - start
         location, extra = download_location(media)
-        async with self._downloading() as renew:
-            async for part in self._client.iter_download(
-                location, offset=start, request_size=CHUNK, **extra
-            ):
-                await renew()
-                part = part[skip:]
-                skip = 0
-                if len(part) >= length:
-                    yield part[:length]
-                    return
-                length -= len(part)
-                yield part
+        end = offset + length
+        floods = 0
+        while True:
+            skip = offset % CHUNK
+            try:
+                async with self._downloading() as renew:
+                    async for part in self._client.iter_download(
+                        location, offset=offset - skip, request_size=CHUNK, **extra
+                    ):
+                        await renew()
+                        part = part[skip : skip + end - offset]
+                        skip = floods = 0
+                        offset += len(part)
+                        yield part
+                        if offset >= end:
+                            return
+                return
+            except FLOODS as error:
+                floods += 1
+                if (
+                    flood_seconds(error) > FLOOD_SLEEP_THRESHOLD
+                    or floods > FLOOD_RETRIES
+                ):
+                    raise
 
     @translate_errors
     async def delete(self, chat_id: int, message_ids: list[int]) -> None:

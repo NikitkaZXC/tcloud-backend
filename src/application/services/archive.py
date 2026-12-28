@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from uuid import UUID
 
@@ -12,8 +12,14 @@ from src.application.services.temp import temp_path, write_body
 from src.infrastructure.archive import ArchiveWriter
 from src.infrastructure.database.models import FileDB, FilePartDB
 from src.infrastructure.enums import ArchiveFormat
-from src.infrastructure.integrations import TelegramClient, TelegramMessageGoneError
+from src.infrastructure.integrations import (
+    TelegramBusyError,
+    TelegramClient,
+    TelegramFloodWaitError,
+    TelegramMessageGoneError,
+)
 from src.infrastructure.security import DecryptionError
+from src.utilities.errors import TCloudError
 
 
 def entry_name(base: str, file: FileDB) -> str:
@@ -21,6 +27,31 @@ def entry_name(base: str, file: FileDB) -> str:
         file.folder_path.removeprefix(base).lstrip("/") if base else file.folder_path
     )
     return f"{inner}/{file.name}" if inner else file.name
+
+
+async def read_file(
+    telegram: TelegramClient,
+    chat_id: int,
+    file: FileDB,
+    parts: list[FilePartDB],
+    wait: Callable[[TCloudError], Awaitable[None]],
+) -> AsyncIterator[bytes]:
+    done = 0
+    while True:
+        try:
+            pieces = await open_pieces(
+                lambda message_id: telegram.message_media(chat_id, message_id),
+                file,
+                parts,
+            )
+            async for chunk in file_body(
+                telegram_reader(telegram), pieces, file, done, file.size - 1
+            ):
+                done += len(chunk)
+                yield chunk
+            return
+        except (TelegramFloodWaitError, TelegramBusyError) as error:
+            await wait(error)
 
 
 async def build_archive(
@@ -33,6 +64,7 @@ async def build_archive(
     target: Path,
     progress: Callable[[int], None],
     checkpoint: Callable[[], Awaitable[None]],
+    wait: Callable[[TCloudError], Awaitable[None]],
 ) -> list[dict]:
     warnings: list[dict] = []
     done = 0
@@ -45,13 +77,15 @@ async def build_archive(
                 name = entry_name(base, file)
                 part = temp_path(file.name)
                 try:
+                    offset = done
                     try:
-                        pieces = await open_pieces(
-                            lambda message_id: telegram.message_media(
-                                chat_id, message_id
+                        await write_body(
+                            read_file(
+                                telegram, chat_id, file, parts.get(file.id, []), wait
                             ),
-                            file,
-                            parts.get(file.id, []),
+                            part,
+                            file.size,
+                            lambda written: progress(offset + written),
                         )
                     except TelegramMessageGoneError:
                         logger.warning(
@@ -77,20 +111,6 @@ async def build_archive(
                             )
                         )
                         continue
-                    offset = done
-                    try:
-                        await write_body(
-                            file_body(
-                                telegram_reader(telegram),
-                                pieces,
-                                file,
-                                0,
-                                file.size - 1,
-                            ),
-                            part,
-                            file.size,
-                            lambda written: progress(offset + written),
-                        )
                     except DecryptionError as error:
                         logger.warning(
                             "File {} not archived: {}", file.id, error.message

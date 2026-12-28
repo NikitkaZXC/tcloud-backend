@@ -409,6 +409,8 @@ class TelegramGuard:
                     retry_after=5,
                 )
             await self._blocked(Action.DOWNLOAD, state, wait / 1000)
+            if state == 1:
+                deadline = time.monotonic() + DOWNLOAD_WAIT
 
         async def renew() -> None:
             await self.redis.zadd(

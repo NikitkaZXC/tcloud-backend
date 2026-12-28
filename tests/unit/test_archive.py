@@ -1,5 +1,6 @@
 import asyncio
 import io
+import os
 import tarfile
 import zipfile
 from datetime import UTC, datetime
@@ -12,6 +13,8 @@ from src.application.services.archive import build_archive, entry_name
 from src.config import settings
 from src.infrastructure.archive import ArchiveWriter
 from src.infrastructure.enums import ArchiveFormat
+from src.infrastructure.integrations import TelegramBusyError, TelegramFloodWaitError
+from src.infrastructure.security import encrypt_file
 
 MTIME = 1_800_000_000
 
@@ -94,6 +97,10 @@ async def nothing() -> None:
     return None
 
 
+async def never(error) -> None:
+    raise AssertionError(error)
+
+
 async def test_build_archive_reports_progress(tmp_path, monkeypatch):
     monkeypatch.setattr(settings.upload, "TMP_DIR", tmp_path)
     target = tmp_path / "out.7z"
@@ -108,6 +115,7 @@ async def test_build_archive_reports_progress(tmp_path, monkeypatch):
         target,
         seen.append,
         nothing,
+        never,
     )
     assert warnings == [] and seen[-1] == 6_000_000 and seen == sorted(seen)
     with py7zr.SevenZipFile(target) as archive:
@@ -115,6 +123,74 @@ async def test_build_archive_reports_progress(tmp_path, monkeypatch):
     assert (tmp_path / "out" / "a" / "1.bin").read_bytes() == b"x" * 3_000_000
     assert target.stat().st_size < 100_000
     assert sorted(path.name for path in tmp_path.iterdir()) == ["out", "out.7z"]
+
+
+class Interrupted:
+    def __init__(self, data: bytes, errors: dict[int, Exception]) -> None:
+        self.data, self.errors = data, errors
+
+    async def message_media(self, chat_id, message_id):
+        if error := self.errors.pop(-message_id, None):
+            raise error
+        return self.data, len(self.data)
+
+    async def iter_media(self, media, offset, length):
+        for start in range(offset, offset + length, 50_000):
+            if at := next((at for at in self.errors if 0 <= at <= start), None):
+                raise self.errors.pop(at)
+            yield media[start : min(start + 50_000, offset + length)]
+
+
+@pytest.mark.parametrize("encrypted", [False, True])
+async def test_build_archive_waits_and_continues_the_file(
+    tmp_path, monkeypatch, encrypted
+):
+    monkeypatch.setattr(settings.upload, "TMP_DIR", tmp_path)
+    plain = os.urandom(1_000_000)
+    stored, header = plain, None
+    if encrypted:
+        source, sealed = tmp_path / "plain", tmp_path / "sealed"
+        source.write_bytes(plain)
+        header = encrypt_file(source, sealed)
+        stored = sealed.read_bytes()
+        source.unlink()
+        sealed.unlink()
+    files = archived_files()
+    for index, file in enumerate(files, 1):
+        file.size, file.encryption_header = len(plain), header
+        file.tg_message_id = index
+    waited: list[str] = []
+    seen: list[int] = []
+
+    async def wait(error) -> None:
+        waited.append(error.code)
+
+    target = tmp_path / "out.zip"
+    warnings = await build_archive(
+        Interrupted(
+            stored,
+            {
+                200_000: TelegramFloodWaitError(3600),
+                600_000: TelegramBusyError("busy", retry_after=5),
+                -2: TelegramFloodWaitError(120),
+            },
+        ),
+        1,
+        files,
+        {},
+        "",
+        ArchiveFormat.ZIP,
+        target,
+        seen.append,
+        nothing,
+        wait,
+    )
+    assert waited == ["flood_wait", "telegram_busy", "flood_wait"]
+    assert warnings == [] and seen == sorted(seen) and seen[-1] == 2_000_000
+    with zipfile.ZipFile(target) as archive:
+        assert archive.namelist() == ["a/0.bin", "a/1.bin"]
+        assert all(archive.read(name) == plain for name in archive.namelist())
+    assert [path.name for path in tmp_path.iterdir()] == ["out.zip"]
 
 
 async def test_cancelled_build_leaves_no_parts(tmp_path, monkeypatch):
@@ -138,6 +214,7 @@ async def test_cancelled_build_leaves_no_parts(tmp_path, monkeypatch):
             tmp_path / "out.zip",
             lambda done: None,
             checkpoint,
+            never,
         )
     assert [path.name for path in tmp_path.iterdir()] == ["out.zip"]
 
@@ -172,6 +249,7 @@ async def test_failed_build_closes_the_writer(archive_format, tmp_path, monkeypa
             tmp_path / "out",
             lambda done: None,
             checkpoint,
+            never,
         )
     [writer] = aborted
     if writer._zip:

@@ -1,4 +1,5 @@
 import asyncio
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -56,12 +57,15 @@ class FakeTelethon:
         self.data = data
         self.calls = []
         self.fail = None
+        self.floods: dict[int, list[int]] = {}
 
     def iter_download(self, file, *, offset, request_size, **extra):
         self.calls.append((file, offset, extra))
 
         async def chunks():
             for start in range(offset, len(self.data), request_size):
+                if self.floods.get(start):
+                    raise errors.FloodWaitError(None, self.floods[start].pop())
                 yield self.data[start : start + request_size]
             if self.fail:
                 raise self.fail
@@ -133,12 +137,52 @@ async def test_iter_media_streams_the_counted_photo_size():
 
 async def test_iter_media_translates_telethon_errors_mid_stream():
     fake = FakeTelethon(b"x" * telegram.CHUNK)
-    fake.fail = errors.FloodWaitError(request=None, capture=30)
+    fake.fail = errors.FloodWaitError(request=None, capture=61)
     parts = []
     with pytest.raises(TelegramFloodWaitError) as raised:
         async for part in _client(fake).iter_media(document_media(10**9), 0, 10**9):
             parts.append(part)
-    assert parts == [fake.data] and raised.value.seconds == 30
+    assert parts == [fake.data] and raised.value.seconds == 61
+
+
+CHUNK = telegram.CHUNK
+CONTENT = os.urandom(CHUNK * 4 + 777)
+
+
+@pytest.mark.parametrize("flooded", [0, 1, 2, 3, 4])
+@pytest.mark.parametrize(
+    ("offset", "length"),
+    [
+        (0, len(CONTENT)),
+        (1, CHUNK),
+        (CHUNK - 1, CHUNK * 2 + 2),
+        (CHUNK, CHUNK),
+        (CHUNK + 4321, len(CONTENT) - CHUNK - 4321),
+        (CHUNK * 4 + 700, 77),
+    ],
+)
+async def test_iter_media_continues_after_short_floods(flooded, offset, length):
+    fake = FakeTelethon(CONTENT)
+    fake.floods = {CHUNK * flooded: [1, 60]}
+    client = _client(fake)
+    parts = [
+        part async for part in client.iter_media(document_media(1), offset, length)
+    ]
+    assert b"".join(parts) == CONTENT[offset : offset + length]
+    assert all(start % CHUNK == 0 for _, start, _ in fake.calls)
+    hit = offset // CHUNK <= flooded <= (offset + length - 1) // CHUNK
+    assert client.guard.floods == ([("download", 60), ("download", 1)] if hit else [])
+
+
+async def test_iter_media_gives_up_when_floods_never_end():
+    fake = FakeTelethon(CONTENT)
+    fake.floods = {CHUNK: [1] * 100}
+    parts = []
+    with pytest.raises(TelegramFloodWaitError):
+        async for part in _client(fake).iter_media(document_media(1), 0, len(CONTENT)):
+            parts.append(part)
+    assert b"".join(parts) == CONTENT[:CHUNK]
+    assert len(fake.calls) == telegram.FLOOD_RETRIES + 1
 
 
 async def test_message_media_reports_the_downloaded_photo_size():

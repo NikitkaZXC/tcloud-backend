@@ -217,6 +217,10 @@ sequenceDiagram
     loop every file
         T->>TG: getMessages: missing → archive_file_gone, different size → archive_file_changed
         T->>TG: iter_media (+ decrypt) → part in tmp
+        opt FloodWait > 60 s or no free download slot
+            T->>R: waiting flood_wait / retry, cancel is checked every second
+            T->>TG: getMessages again, iter_media from the next byte of the same file
+        end
         T->>T: ArchiveWriter.add in a thread, the part is deleted
         T->>R: progress, activity:{storage}:read while the build runs (storages.md)
     end
@@ -236,6 +240,9 @@ sequenceDiagram
 - `worker-telegram` builds it (queue `archives.build`, the same Telethon session and shared FloodWait pause, see
   background-tasks.md): files are downloaded from Telegram one by one into a temp file in `UPLOAD_TMP_DIR` and appended to the
   archive there (mode `0600`, compression in a thread, not in the event loop); each part is deleted right after it is added;
+- a FloodWait of any length or busy download slots (`telegram_busy`) never fail the archive: up to 60 s the client sleeps it out,
+  otherwise the task shows `waiting` (`flood_wait` or `retry`) and then continues the current file from the byte where it stopped. A file
+  enters the archive only when its part is complete, so nothing is written twice. Cancel works while waiting;
 - a file gone from Telegram or replaced there (the size does not match) is skipped, the reason goes to the task's `warnings`;
   a file deleted from the DB before the build too (one line with the number of such files);
 - a ready archive is kept for `UPLOAD_ARCHIVE_TTL` (24 h) and deleted by `TaskSweeper`; on an error, cancel or task loss
@@ -361,9 +368,11 @@ sequenceDiagram
 ```
 
 The status and headers go out before the first body byte: a substituted or truncated ciphertext block or a Telegram error
-(`iter_media` under `translate_errors`: `flood_wait`, `telegram_unavailable`…) breaks an already started stream: the connection
+(`iter_media` under `translate_errors`: a `flood_wait` over 60 s, `telegram_unavailable`…; shorter FloodWaits only pause the
+stream, telegram-guard.md) breaks an already started stream: the connection
 is closed, the client gets fewer bytes than `Content-Length` says, and the API log keeps the error with its original cause.
-In an archive the same error fails the task with the Telegram error code, not `internal`.
+In an archive the same error fails the task with the Telegram error code, not `internal`, except `flood_wait` and
+`telegram_busy`: the task waits and continues.
 
 ## Search
 

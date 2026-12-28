@@ -1,9 +1,13 @@
+import asyncio
 import io
 import tarfile
 import zipfile
 
+import pytest
+
 import main
 from src.config import settings
+from src.infrastructure.integrations import TelegramBusyError, TelegramFloodWaitError
 from src.infrastructure.security import HEADER
 from tests.api.conftest import path, upload, wait_task
 from tests.factories import PDF, make_image
@@ -54,6 +58,61 @@ async def test_files_and_folders_keep_structure(client, storage):
     assert names(response) == ["1.pdf", "day 1/a.pdf", "day 1/deep/b.pdf"]
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         assert archive.read("day 1/deep/b.pdf") == PDF
+
+
+def interrupt(telegram, error: Exception) -> None:
+    original = telegram.iter_media
+    pending = [error]
+
+    async def iter_media(media, offset, length):
+        sent = 0
+        async for chunk in original(media, offset, length):
+            if sent and pending:
+                raise pending.pop()
+            sent += len(chunk)
+            yield chunk
+
+    telegram.iter_media = iter_media
+
+
+async def waiting(client, task_id: str, code: str) -> dict:
+    for _ in range(500):
+        task = (await client.get(f"/tasks/{task_id}")).json()
+        if (task["waiting"] or {}).get("code") == code:
+            return task
+        assert task["status"] not in ("done", "failed", "cancelled"), task
+        await asyncio.sleep(0.02)
+    raise AssertionError(task)
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (TelegramFloodWaitError(1), "flood_wait"),
+        (TelegramBusyError("busy", retry_after=1), "retry"),
+    ],
+)
+async def test_archive_waits_and_continues(client, telegram, storage, error, code):
+    file = await stored(client, storage, "a.pdf")
+    interrupt(telegram, error)
+    task_id = (await select(client, files=[file["uuid"]])).json()["id"]
+    await waiting(client, task_id, code)
+    task = await wait_task(client, task_id)
+    assert task["status"] == "done" and not task["waiting"], task
+    response = await client.get(f"/tasks/{task_id}/archive")
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.read("a.pdf") == PDF
+
+
+async def test_archive_is_cancelled_while_waiting(client, telegram, storage):
+    file = await stored(client, storage, "a.pdf")
+    interrupt(telegram, TelegramFloodWaitError(7200))
+    task_id = (await select(client, files=[file["uuid"]])).json()["id"]
+    task = await waiting(client, task_id, "flood_wait")
+    assert 7000 < task["waiting"]["seconds"] <= 7200
+    await client.post(f"/tasks/{task_id}/cancel")
+    assert (await wait_task(client, task_id))["status"] == "cancelled"
+    assert (await client.get(f"/tasks/{task_id}/archive")).status_code != 200
 
 
 async def test_duplicates_are_archived_once(client, storage):
