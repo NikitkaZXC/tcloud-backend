@@ -292,8 +292,8 @@ class WebdavService:
     def _readable(drive: Drive, folder: str) -> bool:
         return allowed(drive.actor, drive.storage_id, folder, Permission.READ)
 
-    async def _pending(self, drive: Drive) -> dict[str, dict]:
-        entries = await self._store.dav_pending(drive.storage_id)
+    async def _pending(self, drive: Drive, *paths: str) -> dict[str, dict]:
+        entries = await self._store.dav_pending(drive.storage_id, *paths)
         if not entries:
             return {}
         tasks = [entry["task"] for entry in entries.values() if entry.get("task")]
@@ -340,7 +340,7 @@ class WebdavService:
         if not self._readable(drive, parent):
             return None
         file = await self._files.get_by_path(drive.storage_id, parent, name)
-        pending = (await self._pending(drive)).get(path)
+        pending = (await self._pending(drive, path)).get(path)
         if pending:
             return pending_entry(path, pending, file)
         return file_entry(file) if file else None
