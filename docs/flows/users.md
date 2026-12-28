@@ -48,7 +48,8 @@ The scheme is the same as in nextgate-backend.
   and `DELETE /api/users/{user_id}/sessions/{id}` → `204`; unknown user → `404 user_not_found`, unknown session → `404 user_session_not_found`,
   not root → `403 forbidden`. No new columns or indexes: the list is the existing `refresh_tokens.user_id` query.
 - `POST /api/auth/password` `{"current_password", "new_password"}` changes the password, terminates the other sessions, deletes
-  all the user's API keys and issues new cookies.
+  all the user's API keys and issues new cookies. At most `RATE_LIMIT_SIGNIN_LOGIN` (10 per 900 s) attempts per user, right or
+  wrong, then `429 rate_limited`; the counter is separate from sign-in.
 - `GET /api/users/me` shows the current user, their grants and settings (`settings`, flows/settings.md).
 - Users change their own defaults (uploads, archives, interface) themselves: `GET/PATCH/DELETE /api/account/settings`.
 

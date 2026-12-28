@@ -10,6 +10,7 @@ from src.api.dependencies import (
     get_rate_limiter,
     rate_limit_api,
     rate_limit_by_ip,
+    rate_limit_by_user,
 )
 from src.api.schemas import (
     PasswordChange,
@@ -253,7 +254,10 @@ async def revoke_session(
 
 @router.post(
     path="/password",
-    dependencies=[Depends(rate_limit_api)],
+    dependencies=[
+        Depends(rate_limit_api),
+        Depends(rate_limit_by_user("password", settings.rate_limit.SIGNIN_LOGIN)),
+    ],
     name="auth:password",
     summary="Change own password: other sessions are logged out",
     status_code=status.HTTP_204_NO_CONTENT,

@@ -80,6 +80,7 @@
 |---|---|---|---|
 | `SIGNIN_IP` | 20 / 60 s | IP | `POST /api/auth/signin` |
 | `SIGNIN_LOGIN` | 10 / 900 s | login | `POST /api/auth/signin` (`RateLimiter.hit` from the body) |
+| `SIGNIN_LOGIN` | 10 / 900 s | user | `POST /api/auth/password`, every attempt counts, checked before argon2 (separate counter: it never blocks sign-in) |
 | `REGISTER_IP` | 5 / 3600 s | IP | `POST /api/auth/register`, checked after the proof-of-work (`RateLimiter.hit`) |
 | `REGISTER_CHALLENGE_IP` | 30 / 60 s | IP | `GET /api/auth/register/challenge` |
 | `REFRESH_IP` | 60 / 60 s | IP | `POST /api/auth/refresh`, `POST /api/auth/logout` (separate counters) |
