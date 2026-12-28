@@ -279,6 +279,43 @@ async def test_mkcol_move_and_delete(client, root_drive, dav):
     assert copy.status_code == 501
 
 
+@pytest.mark.parametrize("trash", [True, False])
+@pytest.mark.parametrize("source", ["doc/doc", "doc/sub/doc"])
+@pytest.mark.parametrize("folder", [True, False])
+async def test_move_onto_an_ancestor_is_refused(
+    client, telegram, root_drive, dav, trash, source, folder
+):
+    url, auth = root_drive
+    changed = await client.patch(
+        "/account/settings", json={"trash": {"enabled": trash}}
+    )
+    assert changed.status_code == 200, changed.text
+    for path in ("doc", "doc/sub", *([source] if folder else [])):
+        made = await dav.request("MKCOL", url + path, auth=auth)
+        assert made.status_code == 201, made.text
+    inner = f"{source}/in.bin" if folder else source
+    for path in (inner, "doc/near.bin"):
+        assert (await put(dav, url, auth, path, path.encode())).status_code == 201
+    await settle(main.app.state.runtime.store)
+    folders = ("", "doc/", "doc/sub/", *([f"{source}/"] if folder else []))
+    before = [set(await listing(dav, url, auth, path)) for path in folders]
+    messages = telegram.messages()
+    assert len(messages) == 2
+    for tail in ("", "/", "//"):
+        refused = await dav.request(
+            "MOVE",
+            url + source,
+            auth=auth,
+            headers={"Destination": f"{url}doc{tail}"},
+        )
+        assert refused.status_code == 409, refused.text
+    assert [set(await listing(dav, url, auth, path)) for path in folders] == before
+    assert telegram.messages() == messages
+    assert (await client.get("/trash")).json()["total"] == 0
+    for path in (inner, "doc/near.bin"):
+        assert (await dav.get(url + path, auth=auth)).content == path.encode()
+
+
 async def test_lock_flow(client, root_drive, dav):
     url, auth = root_drive
     locked = await dav.request("LOCK", url + "note.txt", auth=auth, content=LOCKINFO)

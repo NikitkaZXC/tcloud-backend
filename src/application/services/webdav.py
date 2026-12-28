@@ -497,6 +497,8 @@ class WebdavService:
             raise WebdavExistsError("this resource cannot be moved there")
         if entry.folder and target.startswith(source + "/"):
             raise WebdavConflictError("a folder cannot be moved into itself")
+        if source.startswith(target + "/"):
+            raise WebdavConflictError("a resource cannot replace its own parent folder")
         if entry.pending:
             raise WebdavConflictError("the file is still being uploaded")
         actor, storage_id = drive.actor, drive.storage_id
