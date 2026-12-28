@@ -28,6 +28,10 @@ from tests.factories import (
     make_zip,
 )
 
+ROTATED_EXIF = (
+    b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0"
+)
+
 
 def _file(tmp_path: Path, data: bytes, name: str = "f") -> Path:
     target = tmp_path / name
@@ -248,3 +252,26 @@ def test_to_jpeg(tmp_path):
     target = tmp_path / "o.jpg"
     to_jpeg(_file(tmp_path, make_image("WEBP")), target)
     assert probe(target, "o.jpg").mime == "image/jpeg"
+
+
+@pytest.mark.parametrize(
+    "exif,size",
+    [
+        (b"", (40, 20)),
+        (ROTATED_EXIF, (20, 40)),
+        (b"Exif\0\0not a tiff block", (40, 20)),
+        (b"Exif\0\0II*\0", (40, 20)),
+    ],
+)
+def test_to_jpeg_orientation(tmp_path, exif, size):
+    image = Image.new("RGB", (40, 20), (0, 0, 255))
+    image.paste((255, 0, 0), (0, 0, 20, 20))
+    source, target = tmp_path / "s.webp", tmp_path / "o.jpg"
+    image.save(source, "WEBP", exif=exif)
+    to_jpeg(source, target)
+    with Image.open(target) as result:
+        assert result.size == size and not result.getexif()
+        red, _, blue = result.getpixel((3, 3))
+        assert red > 200 and blue < 50
+        red, _, blue = result.getpixel((size[0] - 4, size[1] - 4))
+        assert red < 50 and blue > 200

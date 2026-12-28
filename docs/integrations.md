@@ -14,7 +14,7 @@ Only the API session receives updates, for the events about deleted messages (fl
 |---|---|---|
 | File in one message | 2 GB, 4 GB with Premium (4000/8000 chunks of 512 KB) | a bigger file goes as several part messages (flows/uploads.md, "Big files in parts"); Premium is cached in Redis for `REDIS_CACHE_TTL` (180 s) |
 | Photo as a photo | 10 MB, sum of sides ≤ 10000, ratio ≤ 1:20 | does not fit → sent as a document with a warning |
-| Photo as a photo: format | JPEG/PNG only | webp/heic/gif are converted to JPEG (Telegram compresses anyway) |
+| Photo as a photo: format | JPEG/PNG only | webp/heic/gif are converted to JPEG with the EXIF orientation applied; an unreadable EXIF block is ignored (Telegram compresses anyway) |
 | Caption | 1024 characters | the caption holds only `#tc<hex>`; one word without hyphens, so Telegram search finds it whole |
 | Video preview | JPEG ≤ 200 KB, ≤ 320 px | ffmpeg, quality is lowered until it fits |
 | Preview of encrypted files | JPEG ≤ 20 KB, ≤ 320 px | made by us (Pillow, a video frame via ffmpeg), never sent to Telegram, stored encrypted in `files.thumbnail` |
