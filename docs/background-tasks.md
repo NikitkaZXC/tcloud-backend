@@ -212,8 +212,16 @@ before the first send: `file_limit` from `account:premium` in Redis or `get_me()
 an upload does not change the split). Parts go one after another, with a cancel check before each. On redelivery:
 - `sent` exists but not with all parts: sending continues from the next part, sent parts are not repeated;
 - `sent` exists but there is no row in `files`: sending is skipped, the row is written right away;
-- the row already exists with the same message_id: the task simply finishes;
+- the row already exists with the same message_id (looked up by `file_id`, so a renamed or trashed file counts): the task simply finishes;
 - the task failed or was cancelled after sending but before the commit: the message (all parts sent so far) is deleted from the channel.
+
+`committed` alone does not prove that the row is missing: its write to Redis can fail, or Postgres can commit and lose the
+connection before the answer. So before deleting anything `fail` looks the row up by `sent.file_id`:
+- the row points to the sent message (or `committed` is set): the file is saved, nothing of it is deleted, `stale` is
+  dropped and the task becomes `done` with its usual warnings, even after an error or a cancel;
+- there is no such row: the sent messages are deleted, the task is `failed` or `cancelled`;
+- the database does not answer: the messages stay in the channel with a warning in the log, the task is `failed` or `cancelled`.
+  An orphan message is better than a lost file.
 
 The window between "Telegram accepted the message" and the `sent` write (the worker killed in between) is closed by `sending` (the
 owner's decision). Before the first send the worker stores `sending = {file_id, chat_id, after, spans}` in the task: `after` is the
@@ -273,7 +281,7 @@ the path lock on any exception).
 | `analyzing`, `scanning`, waiting for `retry` | SHA-256 / ClamAV callback, sliced sleep | file, video preview |
 | `encrypting`, `previewing`, `converting` | encryption callback / check before the next step | source and partial ciphertext |
 | `sending`, `flood_wait` pause | Telethon part callback / sliced sleep | files; a sent message is deleted |
-| `finishing` | check after sending | the Telegram message if the DB commit has not happened yet |
+| `finishing` | check after sending | the Telegram message if the DB commit has not happened yet; after the commit the task ends as `done` |
 
 The `cancelled` webhook is sent in both cases: from a queue the API sends it in the background (on shutdown the API waits for it),
 while running the worker sends it.
@@ -433,7 +441,9 @@ If the broker is unavailable, the pass is skipped.
 - **Send quota.** Over the per-user quota a task is parked before `uploads.telegram` (`waiting.reason = send_quota`) without
   holding a worker thread; `SendQueue` in the API hands it on later (flows/uploads.md, "Telegram send quota").
 - **Telegram and ClamAV network.** `UPLOAD_RETRIES` retries with a pause of `UPLOAD_RETRY_DELAY × 2^n` (`waiting.reason = retry`).
-- **The DB write failed** after sending: the Telegram message is deleted.
+- **The DB write failed** after sending: the Telegram message is deleted once a lookup confirms that the row was not saved; if the
+  database does not answer, the message stays ("No duplicates in Telegram").
+- **An error after the `files` commit**: the file is kept and the task is `done`.
 - **An API restart** does not touch tasks: they are in RabbitMQ and Redis. Temp files older than `UPLOAD_LOCK_TTL` are deleted at
   startup, except the files of active tasks, live sessions and ready archives (`temp.used_files`).
 - **Tasks longer than `UPLOAD_LOCK_TTL`** (a long queue, a huge file): the worker heartbeat and every `TaskSweeper` pass
