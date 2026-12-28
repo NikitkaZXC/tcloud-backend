@@ -98,6 +98,11 @@ async def test_resolve_public(monkeypatch):
     assert await web.resolve("ok.example", 80) == "8.8.8.8"
 
 
+async def test_resolve_rejects_too_long_label():
+    with pytest.raises(UnsafeUrlError):
+        await web.resolve(f"{'a' * 64}.example", 80)
+
+
 async def test_localhost_blocked(tmp_path):
     with pytest.raises(UnsafeUrlError):
         await web.download(

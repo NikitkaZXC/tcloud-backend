@@ -65,7 +65,7 @@ async def resolve(host: str, port: int) -> str:
         infos = await asyncio.get_running_loop().getaddrinfo(
             host, port, type=socket.SOCK_STREAM
         )
-    except socket.gaierror:
+    except socket.gaierror, UnicodeError:
         raise UnsafeUrlError(f"cannot resolve {host}") from None
     ips = [info[4][0] for info in infos]
     if not ips or not all(ip_allowed(ip) for ip in ips):
