@@ -319,6 +319,8 @@ works until it expires or is revoked, so revoke links that should stop working.
   on decompressed bytes anyway.
 - At most 5 redirects, each checked again. Proxies from the environment are ignored.
 - Timeouts, a hard size limit while reading.
+- A refused or dropped connection, a TLS error, a timeout, an invalid `Location` or a 3xx without `Location` fails a URL
+  upload with `download_failed`. For httpx errors the message names only the error type, never the URL or the address.
 - A webhook is signed with the user's key: `X-Tcloud-Signature: sha256=HMAC(HKDF(APP_SECRET_KEY, "tcloud-webhook:{user_id}"), "{timestamp}." + body)`,
   `X-Tcloud-Timestamp` is the send time (Unix seconds, fresh on every attempt), the owner is in `X-Tcloud-User`; the key is at
   `GET /api/account/webhook-secret`. Receivers reject timestamps more than 5 min away and repeated signatures

@@ -4,6 +4,7 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpx
 import pytest
 
 from src.infrastructure.integrations.web import (
@@ -223,3 +224,55 @@ async def test_download_rejects_compressed_bodies(server, allow_local, tmp_path)
     with pytest.raises(DownloadFailedError):
         await web.download(f"{base}/bomb.bin", tmp_path / "x", 10**9, lambda *a: None)
     assert not (tmp_path / "x").exists()
+
+
+def private_url(port):
+    return f"http://user:secret@127.0.0.1:{port}/a.jpg?token=secret"
+
+
+async def test_download_connection_refused(allow_local, tmp_path):
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+        with pytest.raises(DownloadFailedError) as caught:
+            await web.download(private_url(port), tmp_path / "x", 100, lambda *a: None)
+    assert "ConnectError" in str(caught.value)
+    assert "127.0.0.1" not in str(caught.value) and "secret" not in str(caught.value)
+
+
+async def test_download_read_timeout(allow_local, monkeypatch, tmp_path):
+    monkeypatch.setattr(web, "HTTP_TIMEOUT", httpx.Timeout(5.0, read=0.1))
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        port = silent.getsockname()[1]
+        with pytest.raises(DownloadFailedError, match="ReadTimeout"):
+            await web.download(private_url(port), tmp_path / "x", 100, lambda *a: None)
+
+
+async def test_download_dropped_in_the_middle(server, allow_local, tmp_path):
+    base, routes = server
+    routes["/cut.jpg"] = (200, {"Content-Length": "1000"}, b"x" * 10)
+    with pytest.raises(DownloadFailedError, match="RemoteProtocolError"):
+        await web.download(f"{base}/cut.jpg", tmp_path / "x", 10**6, lambda *a: None)
+
+
+@pytest.mark.parametrize("status", [302, 304])
+async def test_redirect_without_location(server, allow_local, tmp_path, status):
+    base, routes = server
+    routes["/r"] = (status, {}, b"")
+    with pytest.raises(DownloadFailedError, match=str(status)):
+        await web.download(f"{base}/r", tmp_path / "x", 10**6, lambda *a: None)
+    assert not (tmp_path / "x").exists()
+
+
+@pytest.mark.parametrize(
+    "location,reason",
+    [
+        ("http://x.com:port/a.jpg", "RemoteProtocolError"),
+        ("/" + "a" * 65530, "InvalidURL"),
+    ],
+)
+async def test_redirect_to_invalid_url(server, allow_local, tmp_path, location, reason):
+    base, routes = server
+    routes["/r"] = (302, {"Location": location}, b"")
+    with pytest.raises(DownloadFailedError, match=reason):
+        await web.download(f"{base}/r", tmp_path / "x", 10**6, lambda *a: None)
