@@ -39,10 +39,15 @@ class RefreshTokenRepository:
         )
         return list(result.all())
 
-    async def delete_expired(self, user_id: UUID) -> None:
-        await self._session.execute(
-            delete(RefreshTokenDB).where(
+    async def delete_expired(self, user_id: UUID, now: datetime) -> None:
+        expired = (
+            select(RefreshTokenDB.id)
+            .where(
                 RefreshTokenDB.user_id == user_id,
-                RefreshTokenDB.expires_at <= datetime.now(UTC),
+                RefreshTokenDB.expires_at <= now,
             )
+            .with_for_update(skip_locked=True)
+        )
+        await self._session.execute(
+            delete(RefreshTokenDB).where(RefreshTokenDB.id.in_(expired))
         )

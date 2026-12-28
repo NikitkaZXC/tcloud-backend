@@ -204,7 +204,7 @@ class UserAuthService:
         user.failed_logins = 0
         user.locked_until = None
         user.last_login_at = now
-        await self._tokens.delete_expired(user.id)
+        await self._tokens.delete_expired(user.id, now)
         pair = await self._issue(user, client)
         await self._session.commit()
         logger.info("User {} signed in from {}", user.id, client.ip_address)
@@ -212,7 +212,8 @@ class UserAuthService:
 
     async def refresh(self, refresh_token: str, client: ClientInfo) -> TokenPair:
         token = await self._tokens.get_by_hash(hash_secret(refresh_token))
-        if not token or token.expires_at <= datetime.now(UTC):
+        now = datetime.now(UTC)
+        if not token or token.expires_at <= now:
             raise InvalidRefreshTokenError("refresh token is invalid or expired")
         if token.revoked:
             revoked = await self.revoke_all(token.user_id)
@@ -228,6 +229,7 @@ class UserAuthService:
             await self.revoke_all(user.id)
             await self._session.commit()
             check_active(user)
+        await self._tokens.delete_expired(user.id, now)
         await self._revoke(token)
         pair = await self._issue(user, client, token.signed_in_at)
         await self._session.commit()

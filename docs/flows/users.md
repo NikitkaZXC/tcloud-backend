@@ -35,6 +35,10 @@ The scheme is the same as in nextgate-backend.
   the account is blocked. `403 user_blocked` stays for already issued cookies, refresh and API keys.
 - `POST /api/auth/refresh` swaps the pair: the old refresh is revoked, its access goes to the blacklist. If an already
   revoked refresh arrives (it was stolen and used), **all** the user's sessions are revoked (reuse detection).
+  Sign-in and refresh also delete the user's expired rows (`RefreshTokenRepository.delete_expired`, by the `user_id` index),
+  so the table does not grow while a tab stays open. Revoked rows stay until they expire, reuse detection needs them.
+  Rows locked by a parallel request are skipped (`SKIP LOCKED`) and go with the next refresh, so parallel refreshes do not
+  wait for each other or deadlock on the cleanup.
 - `POST /api/auth/logout` revokes the current session, `POST /api/auth/logout/all` revokes all of them.
 - `GET /api/auth/sessions` shows the active sessions `[{id, user_agent, ip_address, signed_in_at, last_active_at, expires_at, is_current}]`,
   newest first; `DELETE /api/auth/sessions/{id}` terminates one of them (`404 user_session_not_found` for a foreign, unknown or ended
@@ -91,7 +95,7 @@ flowchart TD
     h -->|"revoked: reuse detection"| reuse["revoke_all: all the user's refresh tokens revoked,<br/>their access jti → revoked:{jti} in Redis"] --> e401
     h -->|active| b{"user blocked?"}
     b -->|yes| blk["revoke_all → 403 user_blocked"]
-    b -->|no| rot["old refresh revoked, its access jti → Redis;<br/>new pair, signed_in_at kept"] --> ok["204 and new cookies"]
+    b -->|no| rot["expired rows of the user deleted;<br/>old refresh revoked, its access jti → Redis;<br/>new pair, signed_in_at kept"] --> ok["204 and new cookies"]
 ```
 
 Every request to `/api` (except `signin`, `refresh`, `logout` and the public `/health`) goes through `get_actor`:
