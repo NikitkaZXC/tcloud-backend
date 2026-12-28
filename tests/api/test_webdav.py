@@ -329,6 +329,67 @@ async def test_lock_flow(client, root_drive, dav):
     assert evil.status_code == 400
 
 
+@pytest.mark.parametrize(
+    ("declared", "codec"),
+    [
+        ("utf-16", "utf-16"),
+        ("utf-16", "utf-16-le"),
+        ("utf-16", "utf-16-be"),
+        ("utf-8", "utf-16"),
+        ("utf-32", "utf-32"),
+        ("utf-7", "utf-7"),
+        ("cp037", "cp037"),
+    ],
+)
+async def test_dtd_in_another_encoding_is_rejected(root_drive, dav, declared, codec):
+    url, auth = root_drive
+    body = (
+        f'<?xml version="1.0" encoding="{declared}"?>'
+        '<!DOCTYPE x [<!ENTITY a "expanded">]>'
+        '<D:lockinfo xmlns:D="DAV:"><D:owner>&a;</D:owner></D:lockinfo>'
+    ).encode(codec)
+    evil = await dav.request("LOCK", url + "note.txt", auth=auth, content=body)
+    assert evil.status_code == 400, evil.text
+
+
+async def test_xml_is_always_read_as_utf8(root_drive, dav):
+    url, auth = root_drive
+    for name, declaration, expected in (
+        ("bom.txt", b'\xef\xbb\xbf<?xml version="1.0" encoding="utf-8"?>', 201),
+        ("plain.txt", b'<?xml version="1.0" encoding="utf-8"?>', 201),
+        ("zero.txt", b'<?xml version="1.0"?>\0', 400),
+        ("bytes.txt", b'<?xml version="1.0" encoding="latin-1"?><!--\xe9-->', 400),
+    ):
+        body = declaration + LOCKINFO.partition(b"?>")[2].replace(
+            b"tester", "Никита".encode()
+        )
+        locked = await dav.request("LOCK", url + name, auth=auth, content=body)
+        assert locked.status_code == expected, name
+        if expected == 201:
+            owner = ET.fromstring(locked.content).find(f".//{D}owner")
+            assert owner.text == "Никита"
+
+
+async def test_long_lock_owner_is_capped(root_drive, dav):
+    url, auth = root_drive
+    locked = await dav.request(
+        "LOCK",
+        url + "note.txt",
+        auth=auth,
+        content=LOCKINFO.replace(b"tester", b"&amp;" * 5000),
+    )
+    assert locked.status_code == 201, locked.text
+    refreshed = await dav.request(
+        "LOCK",
+        url + "note.txt",
+        auth=auth,
+        headers={"If": f"({locked.headers['Lock-Token']})"},
+    )
+    for response in (locked, refreshed):
+        owner = ET.fromstring(response.content).find(f".//{D}owner")
+        assert owner.text == "&" * 1024
+
+
 async def test_grantee_sees_only_the_granted_subtree(
     client, storage, root_drive, dav, make_user
 ):

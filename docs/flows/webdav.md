@@ -34,9 +34,10 @@ Owner decision: read and write from the start, served by the API process, no com
 The protocol surface a drive needs is small (RFC 4918 class 1 and 2: `OPTIONS`, `PROPFIND` depth 0/1, `GET`/`HEAD`
 with `Range`, `PUT`, `MKCOL`, `DELETE`, `MOVE`, `LOCK`/`UNLOCK`, a no-op `PROPPATCH`), so about 500 lines of our code
 replace a framework whose storage model does not fit async Telegram streaming. XML is parsed with the standard
-`xml.etree.ElementTree` (pure Python, Expat); any body with `<!DOCTYPE` or `<!ENTITY` is rejected with `400`
-before parsing, so entity expansion attacks never reach the parser, and bodies other than `PUT` stay under
-`APP_MAX_BODY_SIZE`.
+`xml.etree.ElementTree` (pure Python, Expat). A body must be UTF-8 (a BOM is fine): one that does not decode or has a
+zero byte (UTF-16, UTF-32) is rejected with `400`, and so is any body with `<!DOCTYPE` or `<!ENTITY`. The parser gets
+the same decoded text that was checked and ignores the `encoding` of the XML declaration, so no other encoding can hide
+a DTD and entity expansion attacks never reach the parser. Bodies other than `PUT` stay under `APP_MAX_BODY_SIZE`.
 
 ## Drive names and URLs
 
@@ -170,8 +171,8 @@ sequenceDiagram
 ## Locks
 
 Exclusive write locks in Redis (`dav_lock:{storage}:{path}`, JSON with the token `opaquelocktoken:<uuid>`, owner text
-and depth), timeout from the `Timeout` header (`Second-N`), at most 3600 s (also the default). Locks exist so macOS
-Finder mounts the drive read-write (Finder needs `LOCK`).
+cut to 1024 characters, and depth), timeout from the `Timeout` header (`Second-N`), at most 3600 s (also the default).
+Locks exist so macOS Finder mounts the drive read-write (Finder needs `LOCK`).
 
 - `LOCK` with a `lockinfo` body takes a lock (`423` if held), needs upload rights in the folder, works on names that do
   not exist yet (`201`, nothing is created: the following `PUT` creates the file), answers `lockdiscovery` and
