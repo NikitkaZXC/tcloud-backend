@@ -458,34 +458,37 @@ class FileRepository:
             (row[0], row[1]) for row in (await self._session.execute(statement)).all()
         ]
 
+    async def _messages(
+        self, *conditions: ColumnElement[bool]
+    ) -> list[tuple[UUID, int, int]]:
+        statement = union_all(
+            select(
+                FileDB.id,
+                FileDB.tg_message_id.label("first"),
+                FileDB.tg_message_id,
+            ).where(*conditions),
+            select(FilePartDB.file_id, FileDB.tg_message_id, FilePartDB.tg_message_id)
+            .join(FileDB, FileDB.id == FilePartDB.file_id)
+            .where(*conditions, FilePartDB.index > 0),
+        )
+        return [
+            (row[0], row[1], row[2])
+            for row in (await self._session.execute(statement)).all()
+        ]
+
     async def get_messages_below(
         self, storage_id: UUID, folder: str
-    ) -> list[tuple[UUID, int]]:
-        below = (
+    ) -> list[tuple[UUID, int, int]]:
+        return await self._messages(
             FileDB.storage_id == storage_id,
             FileDB.trash_id.is_(None),
             folder_and_below(FileDB.folder_path, folder),
         )
-        statement = union_all(
-            select(FileDB.id, FileDB.tg_message_id).where(*below),
-            select(FilePartDB.file_id, FilePartDB.tg_message_id)
-            .join(FileDB, FileDB.id == FilePartDB.file_id)
-            .where(*below, FilePartDB.index > 0),
-        )
-        return [
-            (row[0], row[1]) for row in (await self._session.execute(statement)).all()
-        ]
 
-    async def messages_of(self, file_ids: list[UUID]) -> list[int]:
+    async def messages_of(self, file_ids: list[UUID]) -> list[tuple[UUID, int, int]]:
         if not file_ids:
             return []
-        statement = union_all(
-            select(FileDB.tg_message_id).where(among(FileDB.id, file_ids)),
-            select(FilePartDB.tg_message_id).where(
-                among(FilePartDB.file_id, file_ids), FilePartDB.index > 0
-            ),
-        )
-        return list((await self._session.execute(statement)).scalars().all())
+        return await self._messages(among(FileDB.id, file_ids))
 
     async def get_parts(self, file_ids: list[UUID]) -> dict[UUID, list[FilePartDB]]:
         parts: dict[UUID, list[FilePartDB]] = {}
@@ -550,8 +553,25 @@ class FileRepository:
         )
         return bool(result.rowcount)
 
-    async def delete_by_ids(self, file_ids: list[UUID]) -> None:
-        if file_ids:
-            await self._session.execute(
-                delete(FileDB).where(among(FileDB.id, file_ids))
+    async def delete_if_messages(self, files: set[tuple[UUID, int]]) -> None:
+        if not files:
+            return
+        ids, message_ids = zip(*files)
+        columns = [column("id", Uuid), column("message_id", BigInteger)]
+        read = (
+            func.unnest(
+                literal(list(ids), ARRAY(Uuid)),
+                literal(list(message_ids), ARRAY(BigInteger)),
             )
+            .table_valued(*columns)
+            .render_derived(name="read_files")
+        )
+        await self._session.execute(
+            delete(FileDB)
+            .where(
+                tuple_(FileDB.id, FileDB.tg_message_id).in_(
+                    select(read.c.id, read.c.message_id)
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )

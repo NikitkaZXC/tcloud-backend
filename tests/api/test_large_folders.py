@@ -133,10 +133,11 @@ async def test_file_queries_take_more_ids_than_bind_parameters(client, storage, 
     ids = await add_files(engine, storage, "big", FILES)
     async with session_factory() as session:
         files = FileRepository(session)
-        assert len(await files.messages_of(ids)) == FILES
+        stored = await files.messages_of(ids)
+        assert len(stored) == FILES
         assert await files.get_parts(ids) == {}
         assert len(await files.get_many_with_chat(ids)) == FILES
-        await files.delete_by_ids(ids)
+        await files.delete_if_messages({(ident, first) for ident, first, _ in stored})
         await session.commit()
     assert await count_rows(engine, "files") == 0
 
