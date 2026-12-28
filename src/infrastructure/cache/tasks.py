@@ -733,9 +733,15 @@ class TaskStore:
             keep.cancel()
             await asyncio.shield(self.drop_slot(scope, owner, member))
 
-    async def dav_pending(self, storage_id: UUID) -> dict[str, dict]:
-        rows = await self._redis.hgetall(self._key("dav_pending", storage_id))
-        return {path: json.loads(value) for path, value in rows.items()}
+    async def dav_pending(self, storage_id: UUID, *paths: str) -> dict[str, dict]:
+        key = self._key("dav_pending", storage_id)
+        if paths:
+            rows = dict(zip(paths, await self._redis.hmget(key, paths)))
+        else:
+            rows = await self._redis.hgetall(key)
+        return {
+            path: json.loads(value) for path, value in rows.items() if value is not None
+        }
 
     async def keep_dav_pending(self, storage_id: UUID, path: str, entry: dict) -> None:
         key = self._key("dav_pending", storage_id)

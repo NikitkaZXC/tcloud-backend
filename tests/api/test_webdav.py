@@ -194,6 +194,67 @@ async def test_failed_pipeline_entry_disappears(client, storage, root_drive, dav
     assert await store.dav_pending(storage["id"]) == {}
 
 
+async def test_one_path_does_not_read_other_pending_uploads(
+    monkeypatch, storage, root_drive, dav
+):
+    url, auth = root_drive
+    store = main.app.state.runtime.store
+    tasks = {f"{index}.bin": uuid7() for index in range(20)}
+    for path, task_id in tasks.items():
+        await store.create({"id": task_id, "status": "queued", "path": path})
+        await store.keep_dav_pending(
+            storage["id"],
+            path,
+            {"task": str(task_id), "size": 5, "user": "someone", "at": 1.0},
+        )
+    commands, checked = [], []
+    execute, get_many = store._redis.execute_command, store.get_many
+
+    async def spy_execute(*args, **options):
+        if len(args) > 1 and "dav_pending" in str(args[1]):
+            commands.append((args[0], *args[2:]))
+        return await execute(*args, **options)
+
+    async def spy_get_many(task_ids, fields=None):
+        checked.extend(task_ids)
+        return await get_many(task_ids, fields)
+
+    monkeypatch.setattr(store._redis, "execute_command", spy_execute)
+    monkeypatch.setattr(store, "get_many", spy_get_many)
+    shown = await listing(dav, url, auth, "7.bin", depth="0")
+    assert shown[url + "7.bin"]["getcontentlength"].text == "5"
+    assert commands == [("HMGET", "7.bin")]
+    assert checked == [str(tasks["7.bin"])]
+    assert len(await listing(dav, url, auth)) == len(tasks) + 1
+
+
+@pytest.mark.parametrize("state", ["done", "failed", "cancelled", "expired", "old"])
+async def test_stale_entry_of_one_path_is_dropped(storage, root_drive, dav, state):
+    url, auth = root_drive
+    store = main.app.state.runtime.store
+    task_id = None if state == "old" else uuid7()
+    if state in ("done", "failed", "cancelled"):
+        await store.create({"id": task_id, "status": state, "path": "x"})
+    for path in ("ghost.bin", "other.bin"):
+        await store.keep_dav_pending(
+            storage["id"],
+            path,
+            {
+                "task": task_id and str(task_id),
+                "size": 5,
+                "user": "someone",
+                "at": 1.0,
+            },
+        )
+    response = await dav.request(
+        "PROPFIND", url + "ghost.bin", auth=auth, headers={"Depth": "0"}
+    )
+    assert response.status_code == 404
+    assert list(await store.dav_pending(storage["id"])) == ["other.bin"]
+    assert list(await listing(dav, url, auth)) == [url]
+    assert await store.dav_pending(storage["id"]) == {}
+
+
 async def test_zero_byte_put_is_a_placeholder(client, root_drive, dav):
     url, auth = root_drive
     assert (await put(dav, url, auth, "empty.txt", b"")).status_code == 201

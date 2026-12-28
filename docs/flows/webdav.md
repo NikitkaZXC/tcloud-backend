@@ -285,7 +285,7 @@ Finder, Windows and davfs2 against a running server.
 
 | Key | Type | What |
 |---|---|---|
-| `tcloud:dav_pending:{storage_id}` | hash | drive path → `{task, size, user, at}` of WebDAV uploads in the pipeline and 0-byte placeholders (`task` null); entries of finished tasks and placeholders older than 1 h are dropped on read; key TTL `UPLOAD_TASK_TTL` |
+| `tcloud:dav_pending:{storage_id}` | hash | drive path → `{task, size, user, at}` of WebDAV uploads in the pipeline and 0-byte placeholders (`task` null); entries of finished tasks and placeholders older than 1 h are dropped on read (a folder listing reads every entry, a request on one path only its own); key TTL `UPLOAD_TASK_TTL` |
 | `tcloud:dav_lock:{storage_id}:{path}` | string | JSON lock `{token, user, owner, depth, timeout}`; `SET NX EX`, refresh and unlock by Lua with the token |
 | `tcloud:dav_uploads:{user_id}` | zset | running WebDAV upload bodies of a user (slot script shared with share links) |
 | `tcloud:rate_limit:dav_auth_fail:{ip\|login}:{id}` (+ `:lock`) | string | failure counter and backoff lock of Basic auth |
