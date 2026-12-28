@@ -1,17 +1,20 @@
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
 from telethon import errors, functions, types
 
+from src.application.exception import TaskCancelledError
 from src.infrastructure.integrations.telegram import (
+    Flood,
     TelegramError,
     TelegramFileReferenceError,
     TelegramFloodWaitError,
     TelegramUnavailableError,
 )
 from src.infrastructure.integrations.telegram import client as telegram
-from src.infrastructure.integrations.telegram.client import translate_errors
+from src.infrastructure.integrations.telegram.client import translate_errors, translated
 from tests.fakes import OpenGuard
 
 
@@ -88,6 +91,113 @@ async def test_failed_part_stops_upload(tmp_path, monkeypatch):
     with pytest.raises(ConnectionError):
         await _client(fake).upload(target, lambda *a: None)
     assert len(fake.parts) < 10
+
+
+class FloodedTelethon(FakeTelethon):
+    def __init__(self, floods: dict[int, list[Exception]]) -> None:
+        super().__init__()
+        self.floods = floods
+        self.sent: list[tuple[int, int]] = []
+
+    async def __call__(self, request):
+        self.sent.append((request.file_id, request.file_part))
+        await asyncio.sleep(self.delay)
+        if self.floods.get(request.file_part):
+            raise self.floods[request.file_part].pop(0)
+        self.parts[request.file_part] = request.bytes
+        return True
+
+
+class KindGuard(OpenGuard):
+    async def flood(self, action, seconds: int, kind=None) -> None:
+        await asyncio.sleep(0.01)
+        self.floods.append((str(action), seconds, kind))
+
+    async def restricted(self, action, kind) -> None:
+        await asyncio.sleep(0.01)
+        await super().restricted(action, kind)
+
+
+def _premium(seconds: int) -> Exception:
+    return errors.FloodPremiumWaitError(request=None, capture=seconds)
+
+
+def _flooded(tmp_path, monkeypatch, floods, chunks: int = 8):
+    monkeypatch.setattr(telegram, "BIG_FILE", 1024)
+    target = tmp_path / "v.mp4"
+    target.write_bytes(b"x" * (telegram.CHUNK * chunks))
+    fake = FloodedTelethon(floods)
+    client = _client(fake)
+    client.guard = KindGuard()
+    return client, fake, target
+
+
+async def test_short_flood_resends_only_its_chunk(tmp_path, monkeypatch):
+    client, fake, target = _flooded(tmp_path, monkeypatch, {5: [_premium(1)]})
+    started = time.monotonic()
+    handle = await client.upload(target, lambda *a: None)
+    assert time.monotonic() - started >= 1
+    assert sorted(part for _, part in fake.sent) == [0, 1, 2, 3, 4, 5, 5, 6, 7]
+    assert {file_id for file_id, _ in fake.sent} == {handle.id}
+    assert sorted(fake.parts) == list(range(8))
+    assert client.guard.floods == [("send", 1, Flood.PREMIUM_WAIT)]
+
+
+async def test_one_wait_of_all_workers_is_recorded_once(tmp_path, monkeypatch):
+    floods = {
+        part: [errors.FloodWaitError(request=None, capture=1 + part // 2)]
+        for part in range(4)
+    }
+    client, fake, target = _flooded(tmp_path, monkeypatch, floods)
+    await client.upload(target, lambda *a: None)
+    assert len(fake.sent) == 12 and len(fake.parts) == 8
+    assert client.guard.floods == [("send", 1, Flood.FLOOD_WAIT)]
+
+
+async def test_each_new_wait_is_recorded(tmp_path, monkeypatch):
+    client, _, target = _flooded(tmp_path, monkeypatch, {2: [_premium(1), _premium(1)]})
+    await client.upload(target, lambda *a: None)
+    assert client.guard.floods == [("send", 1, Flood.PREMIUM_WAIT)] * 2
+
+
+async def test_long_flood_leaves_upload_after_one_record(tmp_path, monkeypatch):
+    floods = {part: [_premium(61)] for part in range(4)}
+    client, fake, target = _flooded(tmp_path, monkeypatch, floods)
+    with pytest.raises(TelegramFloodWaitError) as raised, translated():
+        await client.upload(target, lambda *a: None)
+    assert raised.value.seconds == 61 and raised.value.kind == Flood.PREMIUM_WAIT
+    assert len(fake.sent) == 4
+    assert client.guard.floods == [("send", 61, Flood.PREMIUM_WAIT)]
+
+
+@pytest.mark.parametrize(
+    "error,kind",
+    [
+        (errors.PeerFloodError, Flood.PEER_FLOOD),
+        (errors.FrozenMethodInvalidError, Flood.FROZEN),
+    ],
+)
+async def test_restricted_chunk_is_not_resent(tmp_path, monkeypatch, error, kind):
+    floods = {part: [error(request=None)] for part in range(4)}
+    client, fake, target = _flooded(tmp_path, monkeypatch, floods)
+    with pytest.raises(error):
+        await client.upload(target, lambda *a: None)
+    assert len(fake.sent) == 4
+    assert client.guard.floods == [("send", str(kind))]
+
+
+async def test_cancel_stops_a_sleeping_chunk(tmp_path, monkeypatch):
+    client, fake, target = _flooded(tmp_path, monkeypatch, {0: [_premium(30)]})
+    started = time.monotonic()
+
+    def progress(done, total):
+        if time.monotonic() - started > 0.5:
+            raise TaskCancelledError("task was cancelled")
+
+    with pytest.raises(TaskCancelledError):
+        await client.upload(target, progress)
+    assert time.monotonic() - started < 3
+    assert 0 not in fake.parts
 
 
 @pytest.mark.parametrize(

@@ -141,6 +141,29 @@ async def test_breaker_trips_on_many_flood_waits(redis):
     assert not (await guard.status())["breaker"]["open"]
 
 
+async def test_premium_waits_of_chunks_never_open_the_breaker(
+    redis, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(telegram, "BIG_FILE", 1024)
+    client, _ = make(redis)
+    client.upload_workers = 4
+    file = tmp_path / "v.mp4"
+    file.write_bytes(b"x" * telegram.CHUNK * 4)
+
+    async def throttled(request):
+        raise errors.FloodPremiumWaitError(request=None, capture=400)
+
+    client._client = throttled
+    for _ in range(5):
+        with pytest.raises(errors.FloodPremiumWaitError):
+            await client.upload(file, lambda *a: None)
+    status = await client.guard.status()
+    assert not status["breaker"]["open"]
+    assert [item["kind"] for item in status["floods"]] == ["premium_wait"] * 5
+    assert status["actions"]["send"]["paused_until"] is not None
+    assert status["actions"]["delete"]["paused_until"] is None
+
+
 async def test_interactive_calls_go_before_background(redis):
     guard = TelegramGuard(redis)
     await guard.update_config({"edit_per_minute": 600})

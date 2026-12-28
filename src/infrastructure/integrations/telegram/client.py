@@ -60,6 +60,7 @@ CONNECT_TIMEOUT = 15.0
 PING_TTL = 5.0
 PING_TIMEOUT = 5.0
 CHANNELS_PARALLEL = 5
+CHUNK_WAIT_POLL = 1.0
 
 CHANNEL_ACTIONS = (
     types.MessageActionChatEditTitle,
@@ -109,7 +110,7 @@ def translated():
             kind=str(RESTRICTIONS[type(error)]),
         ) from error
     except FLOODS as error:
-        raise TelegramFloodWaitError(flood_seconds(error)) from error
+        raise TelegramFloodWaitError(flood_seconds(error), flood_kind(error)) from error
     except TRANSIENT as error:
         raise TelegramUnavailableError(str(error) or type(error).__name__) from error
     except errors.SessionPasswordNeededError as error:
@@ -733,7 +734,40 @@ class TelegramClient:
         file_id = helpers.generate_random_long()
         queue = iter(range(parts))
         done = 0
+        resume_at = 0.0
+        recorded: dict[Flood, int] = {}
+        recording = asyncio.Lock()
         descriptor = os.open(path, os.O_RDONLY)
+
+        async def save(request) -> bool:
+            nonlocal resume_at, recorded
+            while True:
+                while (left := resume_at - time.monotonic()) > 0:
+                    progress(done, size)
+                    await asyncio.sleep(min(left, CHUNK_WAIT_POLL))
+                before = recorded
+                try:
+                    return await self._client(request)
+                except RESTRICTED as error:
+                    kind = RESTRICTIONS[type(error)]
+                    async with recording:
+                        if kind not in recorded:
+                            recorded[kind] = 0
+                            await self.guard.restricted(Action.SEND, kind)
+                    raise
+                except FLOODS as error:
+                    seconds, kind = flood_seconds(error), flood_kind(error)
+                    resume_at = max(resume_at, time.monotonic() + seconds)
+                    async with recording:
+                        if before is recorded:
+                            recorded = {}
+                        if kind not in recorded or seconds > max(
+                            recorded[kind], FLOOD_SLEEP_THRESHOLD
+                        ):
+                            recorded[kind] = seconds
+                            await self.guard.flood(Action.SEND, seconds, kind)
+                    if seconds > FLOOD_SLEEP_THRESHOLD:
+                        raise
 
         async def worker() -> None:
             nonlocal done
@@ -747,7 +781,7 @@ class TelegramClient:
                     )
                 else:
                     request = functions.upload.SaveFilePartRequest(file_id, part, data)
-                if not await self._client(request):
+                if not await save(request):
                     raise TelegramError(
                         f"Telegram did not accept part {part} of {path.name}"
                     )

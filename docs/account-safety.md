@@ -45,7 +45,7 @@ Watch `GET /api/telegram/guard` (admins and root; the frontend dashboard):
   Find the cause (the action in `floods`), lower the matching limit, then `POST /api/telegram/guard/resume` — or let it close by
   itself after `breaker_cooldown_seconds`.
 - A pause (`paused_until`) is Telegram's own order and cannot be skipped: tcloud waits it out in every process.
-- `floods[].kind` says what Telegram answered: `flood_wait` (too many requests), `premium_wait` (download speed limit of a
+- `floods[].kind` says what Telegram answered: `flood_wait` (too many requests), `premium_wait` (download or upload speed limit of a
   non-Premium account: harmless, Premium removes it), `slowmode_wait`, `other_wait`.
 - **`restricted` set (`peer_flood` or `frozen`) — critical, the dashboard shows a red banner.** `peer_flood` means Telegram
   marked the account as a spammer; `frozen` means the account is frozen. The breaker is already open. Do this:
