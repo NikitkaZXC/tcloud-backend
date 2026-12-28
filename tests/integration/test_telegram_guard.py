@@ -16,6 +16,7 @@ from src.infrastructure.integrations import (
     background,
 )
 from src.infrastructure.integrations.telegram import client as telegram
+from src.infrastructure.integrations.telegram import guard as guard_module
 from src.infrastructure.media import Media
 
 
@@ -205,6 +206,41 @@ async def test_download_slots_are_shared(redis):
         assert not waiter.done()
         assert (await guard.status())["actions"]["download"]["active"] == 1
     await asyncio.wait_for(waiter, 2)
+
+
+async def test_short_flood_mid_download_sleeps_without_a_slot(redis, monkeypatch):
+    monkeypatch.setattr(guard_module, "DOWNLOAD_WAIT", 0.9)
+    client, fake = make(redis)
+    await client.guard.update_config({"downloads": 1})
+    data = b"a" * telegram.CHUNK + b"b" * 10
+    flooded = False
+
+    def iter_download(file, *, offset, request_size):
+        async def chunks():
+            nonlocal flooded
+            for start in range(offset, len(data), request_size):
+                if start and not flooded:
+                    flooded = True
+                    raise errors.FloodWaitError(request=None, capture=1)
+                yield data[start : start + request_size]
+
+        return chunks()
+
+    fake.iter_download = iter_download
+
+    async def read() -> bytes:
+        return b"".join([part async for part in client.iter_media(None, 0, len(data))])
+
+    started = time.monotonic()
+    reading = asyncio.create_task(read())
+    await asyncio.sleep(0.5)
+    assert await client.guard.paused(Action.DOWNLOAD) > 0
+    assert (await client.guard.status())["actions"]["download"]["active"] == 0
+    await redis.zadd(
+        client.guard._key("downloads"), {"other": (time.time() + 0.9) * 1000}
+    )
+    assert await reading == data
+    assert time.monotonic() - started >= 1
 
 
 async def test_deletes_are_paced_per_batch(redis):

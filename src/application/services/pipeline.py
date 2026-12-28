@@ -983,6 +983,14 @@ class UploadPipeline:
             reservation.update(done)
             self.progress(task["id"], done)
 
+        async def wait(error: TCloudError) -> None:
+            logger.warning("Task {}: archive waits: {}", task["id"], error.message)
+            if isinstance(error, TelegramFloodWaitError):
+                await self._wait(task, "flood_wait", error.seconds)
+            else:
+                await self._wait(task, "retry", error.extra["retry_after"])
+            await checkpoint()
+
         try:
             pause = await self._runtime.guard.paused(Action.DOWNLOAD)
             if pause > 0:
@@ -997,6 +1005,7 @@ class UploadPipeline:
                 Path(params["file"]),
                 progress,
                 checkpoint,
+                wait,
             )
         finally:
             await reservation.release()

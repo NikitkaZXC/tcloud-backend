@@ -58,7 +58,8 @@ Per paced class Redis keeps `next:{class}` (the earliest time of the next call).
   reserved slots, `next` stays in the future and background work waits (polling every 250 ms). Background work is therefore at
   most `1 / background_slowdown` of the rate and always yields.
 - Downloads use leases in the zset `downloads` (member = random ticket, score = expiry, renewed on every 512 KB chunk,
-  60 s without a chunk frees the slot). Interactive callers wait up to 60 s for a slot, then `503 telegram_busy`.
+  60 s without a chunk frees the slot). Interactive callers wait up to 60 s for a slot (a `download` pause slept out before it
+  does not count), then `503 telegram_busy`; an archive task keeps waiting instead.
 
 ## FloodWait: a shared pause
 
@@ -87,8 +88,14 @@ While a class is paused, every process sees it before its next call: a wait ≤ 
 (`UploadPipeline._send_to_telegram` reads `guard.paused(send)`); an open breaker stopping a background (torrent) upload is a
 wait too (`waiting.code = telegram_paused` until the breaker cooldown). The file stays on disk with its disk reservation
 (renewed by the worker heartbeat); a FloodWait longer than RabbitMQ's `consumer_timeout` (24 h) would redeliver the message,
-which resumes the same task. The trash purge sleeps out any FloodWait; archives and preview backfill wait on the `download`
-pause.
+which resumes the same task. The trash purge sleeps out any FloodWait; preview backfill waits on the `download` pause.
+
+**A FloodWait in the middle of a download** (`TelegramClient.iter_media`) of at most 60 s does not break the stream: the slot is
+released, the pause is slept out while waiting for a new slot, and reading goes on from the exact byte where it stopped (the
+request offset stays a multiple of 512 KB, the bytes already sent are cut off). After `FLOOD_RETRIES` (3) waits in a row
+without a single new chunk, or on a wait over 60 s, the stream fails with `flood_wait`. An **archive** task then waits
+(`waiting.code = flood_wait`, or `retry` when all download slots are taken) however long and continues the current file from the same byte
+(`services/archive.read_file`); cancel works during the wait.
 
 ```mermaid
 stateDiagram-v2
