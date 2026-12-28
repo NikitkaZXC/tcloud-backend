@@ -110,8 +110,8 @@ class FolderRepository:
 
     async def move_tree(self, storage_id: UUID, old: str, new: str) -> None:
         for model, holder in (
-            (FolderGrantDB, "user_id"),
             (GrantInvitationDB, "login"),
+            (FolderGrantDB, "user_id"),
         ):
             moved = aliased(model)
             await self._session.execute(
