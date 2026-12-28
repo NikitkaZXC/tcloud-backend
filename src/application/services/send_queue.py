@@ -36,11 +36,9 @@ class SendQueue:
                 ):
                     await store.unpark_send(task_id, user_id)
                     continue
-                wait = await take_send(
-                    self._runtime.rate_limits,
-                    user_id,
-                    task["params"].get("quota_parts", 1),
-                )
+                parts = task["params"].get("quota_parts", 1)
+                limits = self._runtime.rate_limits
+                wait = await take_send(limits, user_id, parts, record=False)
                 if wait:
                     until = time.time() + wait
                     if abs(until - (task["waiting"].get("until") or 0)) > POLL:
@@ -48,6 +46,7 @@ class SendQueue:
                     break
                 if not await self._enqueue(task):
                     break
+                await take_send(limits, user_id, parts)
                 await store.unpark_send(task_id, user_id)
                 released += 1
         return released

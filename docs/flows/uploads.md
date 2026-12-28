@@ -165,8 +165,8 @@ counts `ceil(stored size / 2000 MiB)` and records any extra parts of the real sp
 is ready to go to `worker-telegram` it takes its messages from both windows atomically. If they do not fit (or older files of
 the same user are already waiting) the task stays on the server: `status: queued`, `waiting.code = send_quota` with
 `seconds`/`until` (when a slot frees), and is sent automatically later, oldest first per user (`SendQueue` in the API checks
-every second). Waiting tasks keep their disk reservation, survive worker and API restarts and can be cancelled like any queued
-task. A `skip` of an existing file does not count, archives neither (they do not write to Telegram). Admin counts too, root
+every second and counts the messages only after RabbitMQ accepted the task, so a broker outage does not spend the
+quota). Waiting tasks keep their disk reservation, survive worker and API restarts and can be cancelled like any queued task. A `skip` of an existing file does not count, archives neither (they do not write to Telegram). Admin counts too, root
 does not. Switch it off together with the other limits: `RATE_LIMIT_ENABLED=false`. Limits that protect the disk (daily upload
 volume below, `507 insufficient_storage`, `507 temp_quota_exceeded`) still reject at once.
 
@@ -182,8 +182,9 @@ sequenceDiagram
     else over the quota
         P->>R: waiting send_quota + until, zset send_queue:{user}
         loop every second
-            A->>R: oldest parked task of each user: take_send
+            A->>R: oldest parked task of each user: check both windows
             A->>T: enqueue uploads.telegram when it fits
+            A->>R: take_send after the broker accepted it
         end
     end
 ```
