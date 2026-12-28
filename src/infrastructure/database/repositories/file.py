@@ -2,11 +2,13 @@ from datetime import date, datetime
 from uuid import UUID
 
 from sqlalchemy import (
+    ARRAY,
     BigInteger,
     ColumnElement,
     DateTime,
     Text,
     Uuid,
+    any_,
     case,
     column,
     delete,
@@ -18,7 +20,6 @@ from sqlalchemy import (
     tuple_,
     union_all,
     update,
-    values,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,6 +49,10 @@ def contains(column: ColumnElement[str], query: str) -> ColumnElement[bool]:
     return func.lower(column).like(
         func.lower("%" + escape_like(query) + "%"), escape="\\"
     )
+
+
+def among(column: ColumnElement[UUID], ids: list[UUID]) -> ColumnElement[bool]:
+    return column == any_(literal(ids, ARRAY(Uuid)))
 
 
 def by_messages(storage_id: UUID, message_ids: list[int]) -> list[ColumnElement[bool]]:
@@ -107,7 +112,7 @@ class FileRepository:
         statement = (
             select(FileDB, StorageDB.tg_chat_id)
             .join(StorageDB)
-            .where(FileDB.id.in_(file_ids), FileDB.trash_id.is_(None))
+            .where(among(FileDB.id, file_ids), FileDB.trash_id.is_(None))
         )
         return {
             row[0].id: (row[0], row[1])
@@ -217,14 +222,23 @@ class FileRepository:
 
         branches = []
         if folders and not (folders_first and after and after[0] == 1):
-            rows = values(
+            columns = [
                 column("id", Uuid),
                 column("name", Text),
                 column("size", BigInteger),
                 column("updated_at", DateTime(timezone=True)),
                 column("created_at", DateTime(timezone=True)),
-                name="listed_folders",
-            ).data(folders)
+            ]
+            rows = (
+                func.unnest(
+                    *(
+                        literal(list(data), ARRAY(item.type))
+                        for item, data in zip(columns, zip(*folders))
+                    )
+                )
+                .table_valued(*columns)
+                .render_derived(name="listed_folders")
+            )
             keys = list_keys(
                 sort_by,
                 lang,
@@ -466,9 +480,9 @@ class FileRepository:
         if not file_ids:
             return []
         statement = union_all(
-            select(FileDB.tg_message_id).where(FileDB.id.in_(file_ids)),
+            select(FileDB.tg_message_id).where(among(FileDB.id, file_ids)),
             select(FilePartDB.tg_message_id).where(
-                FilePartDB.file_id.in_(file_ids), FilePartDB.index > 0
+                among(FilePartDB.file_id, file_ids), FilePartDB.index > 0
             ),
         )
         return list((await self._session.execute(statement)).scalars().all())
@@ -479,7 +493,7 @@ class FileRepository:
             return parts
         statement = (
             select(FilePartDB)
-            .where(FilePartDB.file_id.in_(file_ids))
+            .where(among(FilePartDB.file_id, file_ids))
             .order_by(FilePartDB.file_id, FilePartDB.index)
         )
         for part in (await self._session.execute(statement)).scalars():
@@ -538,4 +552,6 @@ class FileRepository:
 
     async def delete_by_ids(self, file_ids: list[UUID]) -> None:
         if file_ids:
-            await self._session.execute(delete(FileDB).where(FileDB.id.in_(file_ids)))
+            await self._session.execute(
+                delete(FileDB).where(among(FileDB.id, file_ids))
+            )
