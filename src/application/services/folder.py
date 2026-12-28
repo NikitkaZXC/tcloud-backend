@@ -484,14 +484,18 @@ class FolderService:
                 trash_id=moved[0],
             )
         files = await self._files.get_messages_below(storage_id, path)
-        last = dict(files)
+        last = {ident: message_id for ident, _, message_id in files}
         async with self._runtime.store.active(storage_id, "write"):
             for batch in batched(files, BATCH):
-                messages = [message_id for _, message_id in batch]
+                messages = [message_id for _, _, message_id in batch]
                 self._runtime.media.forget(storage.tg_chat_id, messages)
                 await self._runtime.telegram.delete(storage.tg_chat_id, messages)
-                await self._files.delete_by_ids(
-                    [ident for ident, message_id in batch if last[ident] == message_id]
+                await self._files.delete_if_messages(
+                    {
+                        (ident, first)
+                        for ident, first, message_id in batch
+                        if last[ident] == message_id
+                    }
                 )
                 await self._session.commit()
         await self._repo.delete_with_children(storage_id, path)

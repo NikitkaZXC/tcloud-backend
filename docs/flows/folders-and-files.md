@@ -14,6 +14,8 @@ existing ones are merged. `GET /api/folders?path=` returns the direct subfolders
 recursive. With the trash on (the storage owner's `trash` setting, default) the folder, its subfolders and files move to
 the trash as one entry and stay in Telegram until the purge (trash.md); with it off: 100 messages at a time are deleted in Telegram and the rows of the files whose last message is gone are dropped and committed right after,
 then the folders. An error in the middle keeps the folder with only the files not yet deleted, repeat the request to continue. The root cannot be deleted.
+A row is dropped only while it still points to the message that was read (`delete_if_messages`), so a version uploaded with `replace` during the delete stays.
+A subfolder (and the folder itself) that still has a live file at or below it after the delete keeps its row; the other subfolders go. The answer is `200` as usual.
 
 ### Folder listing: pages, sorting, cursor
 
@@ -300,7 +302,7 @@ sequenceDiagram
 
   `replace` keeps the file UUID but changes `message_id`, so the `ETag` changes too; the browser keeps the preview in its cache
   for a day, to see a replacement sooner add `?v={updated_at}` from the metadata to the URL (the server ignores the parameter).
-- `DELETE /api/files/{uuid}`: with the trash on, moves the file to the trash (trash.md); with it off, the Telegram message and the DB row. `200 {"trash_id": uuid | null}` (`null` when the trash is off), the id undoes the delete via `POST /api/trash/{trash_id}/restore`.
+- `DELETE /api/files/{uuid}`: with the trash on, moves the file to the trash (trash.md); with it off, the Telegram message and the DB row (only if the row still points to that message: a version uploaded with `replace` during the delete stays). `200 {"trash_id": uuid | null}` (`null` when the trash is off), the id undoes the delete via `POST /api/trash/{trash_id}/restore`.
 - A message deleted by hand in Telegram drops the row too, see "Manual deletions in Telegram" below.
 - For a compressed photo (`send_as=media`) `size`, `width`, `height` are those of what Telegram stores; `sha256` is always of the original.
 

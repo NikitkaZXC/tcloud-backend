@@ -105,8 +105,16 @@ class FolderRepository:
             FolderDB.storage_id == storage_id,
             FolderDB.trash_id.is_(None),
             folder_and_below(FolderDB.path, path),
+            ~exists().where(
+                FileDB.storage_id == storage_id,
+                FileDB.trash_id.is_(None),
+                folder_and_below(FileDB.folder_path, path),
+                func.starts_with(FileDB.folder_path + "/", FolderDB.path + "/"),
+            ),
         )
-        await self._session.execute(statement)
+        await self._session.execute(
+            statement.execution_options(synchronize_session=False)
+        )
 
     async def move_tree(self, storage_id: UUID, old: str, new: str) -> None:
         for model, holder in (

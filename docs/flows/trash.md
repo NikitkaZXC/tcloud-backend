@@ -101,7 +101,7 @@ Errors:
 | Code | When |
 |---|---|
 | `404 trash_entry_not_found` | unknown, invisible to the caller, or already queued for purge |
-| `409 conflict` | restore: a live file exists at the path; a file entry adds `suggested_name`, a folder entry `conflicts` (how many files clash); repeat with `on_conflict` |
+| `409 conflict` | restore: a live file exists at the path; a file entry adds `suggested_name`, a folder entry `conflicts` (how many files clash); repeat with `on_conflict`. Also with `replace` when a new version was uploaded meanwhile |
 | `410 trash_item_lost` | restore of a file entry whose Telegram message (or a part) was deleted meanwhile; delete it forever |
 | `403 forbidden` | a grantee calls delete forever or empty for a storage; empty for a storage the caller does not own |
 | `422 validation_error` | bad `on_conflict` (only `replace`, `keep_both`), `limit`, `retention_days` outside 1/7/30/90 |
@@ -125,7 +125,10 @@ sequenceDiagram
         A-->>C: 409 conflict (suggested_name / conflicts)
     else replace
         A->>TG: delete the live files' messages (and parts)
-        A->>DB: DELETE those live files
+        A->>DB: DELETE those live files if they still point to these messages, commit
+        alt a live file is at the path again (uploaded meanwhile)
+            A-->>C: 409 conflict, the new version and the trash entry stay
+        end
     else keep_both
         A->>DB: rename the restored files name-2.ext (free among live, entry and locked paths)
     end
@@ -138,6 +141,8 @@ sequenceDiagram
 - Back to the original path; missing parent folders are recreated. A folder entry merges into a live folder created at the
   same path meanwhile: the trashed folder row is dropped (share links on that trashed folder row go with it), the live one stays.
 - Restore needs no Telegram call unless `replace` deletes live files.
+- `replace` answers `409 conflict` when a new version was uploaded to the path while the old one was being deleted;
+  repeat the request to replace that version too.
 
 ## Lost messages
 
@@ -159,7 +164,7 @@ flowchart TD
     del -->|FloodWait| wait["sleep the asked seconds,<br/>retry the same batch"] --> del
     del -->|unavailable, unauthorized| stop["pass ends, warning,<br/>next pass retries"]
     del -->|other Telegram error| warn["warning, messages left"] --> rows
-    del -->|ok| rows["DELETE those files (parts cascade), commit"]
+    del -->|ok| rows["DELETE those files if they still point<br/>to these messages (parts cascade), commit"]
     rows --> pause["sleep TELEGRAM_TRASH_PURGE_PAUSE s"] --> next
     batch -->|no files left| drop["DELETE grants on the entry's folder paths<br/>without a live folder; DELETE the entry<br/>(folders and share links cascade)"] --> next
 ```

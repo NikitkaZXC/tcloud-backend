@@ -323,12 +323,14 @@ class FileService:
         trash_id = await move_file(self._session, actor, file)
         if trash_id:
             return FileDeleteServiceRead(trash_id=trash_id)
-        parts = (await self._repo.get_parts([file.id])).get(file.id, [])
-        messages = [message_id for message_id, _, _ in layout(file, parts)]
+        stored = await self._repo.messages_of([file_id])
+        messages = [message_id for _, _, message_id in stored]
         async with self._runtime.store.active(file.storage_id, "write"):
             self._runtime.media.forget(chat_id, messages)
             await self._runtime.telegram.delete(chat_id, messages)
-        await self._repo.delete_by_ids([file_id])
+        await self._repo.delete_if_messages(
+            {(ident, first) for ident, first, _ in stored}
+        )
         await self._session.commit()
         logger.info("File {} deleted", file_id)
         return FileDeleteServiceRead(trash_id=None)

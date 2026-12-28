@@ -899,10 +899,10 @@ class UploadPipeline:
 
     async def _saved(self, recorded: dict) -> bool:
         async with self._runtime.session_factory() as session:
-            messages = await FileRepository(session).messages_of(
+            stored = await FileRepository(session).messages_of(
                 [UUID(recorded["file_id"])]
             )
-        return recorded["message"]["message_id"] in messages
+        return recorded["message"]["message_id"] in {item for _, _, item in stored}
 
     async def _finish_saved(self, task: dict, current: dict) -> None:
         recorded = current["sent"]

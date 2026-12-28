@@ -240,7 +240,20 @@ class TrashService:
             )
         clashes = await self._repo.clashes(entry.id)
         path = join_path(entry.storage_id, entry.path)
-        if clashes and not on_conflict:
+        replaced = 0
+        if on_conflict == "replace" and clashes:
+            stored = await self._files.messages_of([live.id for _, live in clashes])
+            messages = [message_id for _, _, message_id in stored]
+            async with self._runtime.store.active(entry.storage_id, "write"):
+                self._runtime.media.forget(storage.tg_chat_id, messages)
+                await self._runtime.telegram.delete(storage.tg_chat_id, messages)
+            await self._files.delete_if_messages(
+                {(ident, first) for ident, first, _ in stored}
+            )
+            await self._session.commit()
+            replaced = len(clashes)
+            clashes = await self._repo.clashes(entry.id)
+        if clashes and on_conflict != "keep_both":
             taken = await self._repo.names(entry.id)
             trashed = clashes[0][0]
             extra = (
@@ -260,14 +273,7 @@ class TrashService:
                 ),
                 **extra,
             )
-        if on_conflict == "replace" and clashes:
-            replaced = [live.id for _, live in clashes]
-            messages = await self._files.messages_of(replaced)
-            async with self._runtime.store.active(entry.storage_id, "write"):
-                self._runtime.media.forget(storage.tg_chat_id, messages)
-                await self._runtime.telegram.delete(storage.tg_chat_id, messages)
-            await self._files.delete_by_ids(replaced)
-        if on_conflict == "keep_both" and clashes:
+        if clashes:
             taken = await self._repo.names(entry.id)
             for trashed, _ in clashes:
                 name = await self._free_name(
@@ -293,8 +299,8 @@ class TrashService:
             kind=entry.kind,
             restored_files=restored,
             lost_files=max(entry.files - left, 0),
-            replaced=len(clashes) if on_conflict == "replace" else 0,
-            renamed=len(clashes) if on_conflict == "keep_both" else 0,
+            replaced=replaced,
+            renamed=len(clashes),
         )
 
     async def purge(self, actor: Actor, entry_id: UUID) -> TrashPurgeServiceRead:
@@ -377,9 +383,12 @@ class TrashPurger:
                     logger.info("Trash entry {} purged", entry.id)
                     continue
                 files = FileRepository(session)
-                messages = await files.messages_of(batch)
+                stored = await files.messages_of(batch)
+                messages = [message_id for _, _, message_id in stored]
                 await self._delete(chat_id, entry.storage_id, messages)
-                await files.delete_by_ids(batch)
+                await files.delete_if_messages(
+                    {(ident, first) for ident, first, _ in stored}
+                )
                 await session.commit()
             purged += len(batch)
             await asyncio.sleep(config.TRASH_PURGE_PAUSE)
