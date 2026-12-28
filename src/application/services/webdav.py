@@ -70,6 +70,7 @@ BUSY_RETRY = 10
 PENDING_RETRY = 5
 PLACEHOLDER_TTL = 3600
 LOCK_MAX = 3600
+LOCK_OWNER_MAX = 1024
 FINISHED = {"done", "failed", "cancelled"}
 JUNK_NAMES = frozenset(
     {
@@ -544,7 +545,7 @@ class WebdavService:
         lock = {
             "token": f"opaquelocktoken:{uuid4()}",
             "user": str(drive.actor.user_id),
-            "owner": owner,
+            "owner": owner[:LOCK_OWNER_MAX],
             "depth": depth,
             "timeout": min(timeout, LOCK_MAX),
         }

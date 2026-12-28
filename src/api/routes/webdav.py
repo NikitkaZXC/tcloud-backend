@@ -74,7 +74,7 @@ XML_TYPE = 'application/xml; charset="utf-8"'
 READ_CHUNK = 256 * 1024
 TOKEN = re.compile(r"<(opaquelocktoken:[^>]+)>")
 SECONDS = re.compile(r"Second-(\d{1,10})", re.IGNORECASE)
-UNSAFE_XML = (b"<!doctype", b"<!entity")
+UNSAFE_XML = ("<!doctype", "<!entity")
 PROBES = {"GET", "HEAD", "PROPFIND", "PROPPATCH"}
 
 ET.register_namespace("D", DAV)
@@ -108,10 +108,16 @@ def tag(name: str) -> str:
 def parse_xml(body: bytes) -> ET.Element | None:
     if not body.strip():
         return None
-    if any(marker in body.lower() for marker in UNSAFE_XML):
+    try:
+        text = body.decode("utf-8-sig")
+    except UnicodeDecodeError as error:
+        raise WebdavBadRequestError("the XML body must be UTF-8") from error
+    if "\0" in text:
+        raise WebdavBadRequestError("the XML body must be UTF-8")
+    if any(marker in text.lower() for marker in UNSAFE_XML):
         raise WebdavBadRequestError("DTDs and entities are not accepted")
     try:
-        return ET.fromstring(body)
+        return ET.fromstring(text)
     except ET.ParseError as error:
         raise WebdavBadRequestError("the XML body is malformed") from error
 
