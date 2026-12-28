@@ -81,6 +81,31 @@ async def test_telegram_login_rule(client, monkeypatch):
     assert limited(await client.post("/telegram/api/code", json={"phone": "+1"}))
 
 
+async def test_password_change_is_limited_per_user(make_user, login_as):
+    guessed = await make_user("guessed")
+    other = await make_user("bystander")
+    for _ in range(10):
+        response = await guessed.post(
+            "/auth/password",
+            json={"current_password": "wrong", "new_password": "new-password"},
+        )
+        assert response.status_code == 401
+    response = await guessed.post(
+        "/auth/password",
+        json={"current_password": "guessed-password", "new_password": "new-password"},
+    )
+    assert limited(response)
+    retry_after = int(response.headers["retry-after"])
+    assert 0 < retry_after <= 900
+    assert response.json()["error"]["retry_after"] == retry_after
+    await login_as("guessed", "guessed-password")
+    response = await other.post(
+        "/auth/password",
+        json={"current_password": "bystander-password", "new_password": "new-password"},
+    )
+    assert response.status_code == 204
+
+
 async def test_disabled_flag_turns_every_rule_off(client, monkeypatch):
     monkeypatch.setattr(settings.rate_limit, "ENABLED", False)
     monkeypatch.setattr(settings.rate_limit.API_USER, "limit", 1)
