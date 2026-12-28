@@ -101,6 +101,19 @@ def sent_ids(recorded: dict) -> list[int]:
     ]
 
 
+def sent_warnings(prepared: dict, parts: int) -> list[dict]:
+    if parts == 1 or prepared["as_file"]:
+        return prepared["warnings"]
+    return [
+        *prepared["warnings"],
+        task_warning(
+            "too_big_sent_as_file",
+            "file is bigger than one Telegram message, sent as a file in parts",
+            parts=parts,
+        ),
+    ]
+
+
 def sha256_of(path: Path, progress: Callable[[int], None]) -> str:
     digest = hashlib.sha256()
     done = 0
@@ -672,21 +685,11 @@ class UploadPipeline:
                 )
         parted = len(spans) > 1
         as_file = prepared["as_file"] or parted
-        warnings = prepared["warnings"]
-        if parted and not prepared["as_file"]:
-            warnings = [
-                *warnings,
-                task_warning(
-                    "too_big_sent_as_file",
-                    "file is bigger than one Telegram message, sent as a file in parts",
-                    parts=len(spans),
-                ),
-            ]
-        if recorded and existing and existing.id == planned:
-            if existing.tg_message_id == recorded["message"]["message_id"]:
-                await self._drop_stale(task, telegram, chat_id, task.get("stale"))
-                await self.finish(task, planned, warnings)
-                return
+        warnings = sent_warnings(prepared, len(spans))
+        if recorded and await self._saved(recorded):
+            await self._drop_stale(task, telegram, chat_id, task.get("stale"))
+            await self.finish(task, planned, warnings)
+            return
         if existing and existing.id != planned:
             if on_conflict in ("error", "keep_both"):
                 raise PathConflictError(f"{name} already exists")
@@ -894,6 +897,31 @@ class UploadPipeline:
             await telegram.delete(sending["chat_id"], stray)
         return messages
 
+    async def _saved(self, recorded: dict) -> bool:
+        async with self._runtime.session_factory() as session:
+            messages = await FileRepository(session).messages_of(
+                [UUID(recorded["file_id"])]
+            )
+        return recorded["message"]["message_id"] in messages
+
+    async def _finish_saved(self, task: dict, current: dict) -> None:
+        recorded = current["sent"]
+        if stale := current.get("stale"):
+            try:
+                telegram = await self._runtime.telegram()
+                await self._drop_stale(task, telegram, recorded["chat_id"], stale)
+            except Exception as error:
+                logger.warning(
+                    "Task {}: replaced messages {} left in Telegram: {!r}",
+                    task["id"],
+                    stale,
+                    error,
+                )
+        warnings = sent_warnings(
+            current["prepared"], len(recorded.get("parts") or [recorded["message"]])
+        )
+        await self.finish(task, UUID(recorded["file_id"]), warnings)
+
     async def _discard(self, telegram, recorded: dict | None, sending: dict | None):
         if not recorded and not sending:
             return
@@ -1096,7 +1124,24 @@ class UploadPipeline:
         current = await self._store.get(task["id"]) or task
         try:
             recorded, sending = current.get("sent"), current.get("sending")
-            if (recorded or sending) and not current.get("committed"):
+            saved = bool(current.get("committed"))
+            if recorded and not saved:
+                try:
+                    saved = await self._saved(recorded)
+                except Exception as lookup:
+                    saved = None
+                    logger.warning(
+                        "Task {}: sent messages kept, file not checked: {!r}",
+                        task["id"],
+                        lookup,
+                    )
+            if recorded and saved:
+                logger.warning(
+                    "Task {}: error after the file was saved: {!r}", task["id"], error
+                )
+                await asyncio.shield(self._finish_saved(task, current))
+                return
+            if (recorded or sending) and saved is False:
                 try:
                     if isinstance(error, TelegramUnauthorizedError):
                         raise error
