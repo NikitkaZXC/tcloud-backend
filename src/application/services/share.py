@@ -384,20 +384,23 @@ class ShareService:
     ) -> ShareCloseServiceRead:
         storage_id, folder, _, file = await self._target(actor, path, file_id)
         deleted: list[tuple[UUID, UUID]] = []
+        invitations = 0
         if file:
             links, grants = await self._repo.delete_for_file(file), 0
         else:
             deleted = await self._repo.delete_below(storage_id, folder)
             links = len(deleted)
+            invitations = await self._invitations.delete_below(storage_id, folder)
             grants = await self._grants.delete_below(storage_id, folder)
         await self._session.commit()
         await self._drop_archives(deleted)
         logger.info(
-            "Closed {} by {}: {} share links and {} grants deleted",
+            "Closed {} by {}: {} share links, {} grants and {} invitations deleted",
             join_path(storage_id, folder) if not file else file,
             actor.user_id,
             links,
             grants,
+            invitations,
         )
         return ShareCloseServiceRead(links=links, grants=grants)
 

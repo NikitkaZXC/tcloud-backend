@@ -157,7 +157,7 @@ class GrantService:
         self, actor: Actor, storage_id: UUID, invitation_id: UUID
     ) -> None:
         await self._owned_storage(actor, storage_id)
-        invitation = await self._invitations.get_by_id(invitation_id)
+        invitation = await self._invitations.get_for_update(invitation_id)
         if not invitation or invitation.storage_id != storage_id:
             raise InvitationNotFoundError("invitation not found")
         await self._invitations.delete(invitation)
@@ -171,7 +171,7 @@ class GrantService:
         ]
 
     async def _mine(self, actor: Actor, invitation_id: UUID) -> GrantInvitationDB:
-        invitation = await self._invitations.get_by_id(invitation_id)
+        invitation = await self._invitations.get_for_update(invitation_id)
         if not invitation or invitation.user_id != actor.user_id:
             raise InvitationNotFoundError("invitation not found")
         return invitation

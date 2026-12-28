@@ -1,10 +1,13 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
 
 from src.config import settings
+from src.infrastructure.database.repositories import GrantRepository
 from tests.api.conftest import own_storage, path, upload
 
 
@@ -159,6 +162,88 @@ async def test_accept_needs_an_inviter_who_still_manages(site, client):
     response = await site.guest.post(f"/invitations/{invitation['id']}/accept")
     assert response.status_code == 404 and code(response) == "invitation_not_found"
     assert (await client.get(site.url)).json() == []
+
+
+async def close(site, rest: str = "docs"):
+    return await site.owner.post(
+        "/shares/close", json={"path": path(site.storage, rest)}
+    )
+
+
+def pause(monkeypatch, name: str) -> tuple[asyncio.Event, asyncio.Event]:
+    reached, resume = asyncio.Event(), asyncio.Event()
+    original = getattr(GrantRepository, name)
+
+    async def paused(*args, **kwargs):
+        reached.set()
+        await resume.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(GrantRepository, name, paused)
+    return reached, resume
+
+
+async def test_close_withdraws_invitations_on_the_folder_and_below(site):
+    invited = {
+        rest: (await offer(site, "guest", rest)).json()["id"]
+        for rest in ("", "docs", "docs/sub", "docs2")
+    }
+    closed = await close(site)
+    assert closed.status_code == 200, closed.text
+    assert closed.json() == {"links": 0, "grants": 0}
+    listed = (
+        await site.owner.get(f"/storages/{site.storage['id']}/invitations")
+    ).json()
+    assert [item["folder"] for item in listed] == ["", "docs2"]
+    unknown = await site.guest.post(f"/invitations/{uuid4()}/accept")
+    assert unknown.status_code == 404
+    for rest in ("docs", "docs/sub"):
+        response = await site.guest.post(f"/invitations/{invited[rest]}/accept")
+        assert response.status_code == 404
+        assert response.json() == unknown.json()
+    assert (await site.guest.get(f"/files/{site.file}")).status_code in (403, 404)
+    assert (await close(site, "")).status_code == 200
+    assert (await site.guest.get("/invitations")).json() == []
+
+
+async def test_closing_a_file_keeps_invitations(site):
+    await offer(site, "guest")
+    response = await site.owner.post("/shares/close", json={"file_id": site.file})
+    assert response.status_code == 200, response.text
+    assert len((await site.guest.get("/invitations")).json()) == 1
+
+
+async def test_accept_during_a_close_is_refused(site, monkeypatch):
+    invitation = (await offer(site, "guest")).json()
+    reached, resume = pause(monkeypatch, "delete_below")
+    closing = asyncio.create_task(close(site))
+    await asyncio.wait_for(reached.wait(), 10)
+    accepting = asyncio.create_task(
+        site.guest.post(f"/invitations/{invitation['id']}/accept")
+    )
+    await asyncio.wait({accepting}, timeout=1)
+    resume.set()
+    closed, accepted = await asyncio.gather(closing, accepting)
+    assert closed.status_code == 200, closed.text
+    assert accepted.status_code == 404, accepted.text
+    assert code(accepted) == "invitation_not_found"
+    assert (await site.owner.get(site.url)).json() == []
+
+
+async def test_close_during_an_accept_deletes_the_new_grant(site, monkeypatch):
+    invitation = (await offer(site, "guest")).json()
+    reached, resume = pause(monkeypatch, "create")
+    accepting = asyncio.create_task(
+        site.guest.post(f"/invitations/{invitation['id']}/accept")
+    )
+    await asyncio.wait_for(reached.wait(), 10)
+    closing = asyncio.create_task(close(site))
+    await asyncio.wait({closing}, timeout=1)
+    resume.set()
+    accepted, closed = await asyncio.gather(accepting, closing)
+    assert accepted.status_code == 200, accepted.text
+    assert closed.json() == {"links": 0, "grants": 1}
+    assert (await site.owner.get(site.url)).json() == []
 
 
 async def test_invitations_are_rate_limited(site, monkeypatch):

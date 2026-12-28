@@ -18,7 +18,7 @@ target are allowed, each with an optional `label`, and each is revoked on its ow
 | `GET /api/storages/{id}/access?path=` | who can open the storage or folder: grants and active links on it, below it and above it ("Who has access") |
 | `PATCH /api/shares/{id}` | change `label`, `password` (`null` removes it), `expires_at`, `max_file_size`, `max_upload_bytes`; mode and target are fixed |
 | `DELETE /api/shares/{id}` | revoke one link (`204`) |
-| `POST /api/shares/close` | "close": `{"path": ...}` deletes every link **and every folder grant** on that folder and below (the storage path: the whole storage), `{"file_id": ...}` deletes the links of that file. Irreversible, returns `{"links": N, "grants": M}`. Siblings and parents are untouched |
+| `POST /api/shares/close` | "close": `{"path": ...}` deletes every link, **every folder grant and every open invitation** on that folder and below (the storage path: the whole storage), `{"file_id": ...}` deletes only the links of that file. Irreversible, returns `{"links": N, "grants": M}` (deleted invitations are not counted: they gave no access yet). Siblings and parents are untouched |
 
 `PATCH` and `DELETE` are allowed to admins, root and the storage owner (a creator who lost the right, e.g. a demoted
 admin, no longer manages the link); anyone else gets `404 share_link_not_found`. A link (management view) has `id`, `storage_id`, `kind` (`storage`/`folder`/`file`), `path`

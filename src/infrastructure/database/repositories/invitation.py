@@ -1,10 +1,11 @@
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infrastructure.database.models import GrantInvitationDB, UserDB
+from src.infrastructure.database.repositories.like import folder_and_below
 
 
 def active():
@@ -30,10 +31,11 @@ class InvitationRepository:
             GrantInvitationDB, invitation_id, populate_existing=True
         )
 
-    async def get_by_id(self, invitation_id: UUID) -> GrantInvitationDB | None:
+    async def get_for_update(self, invitation_id: UUID) -> GrantInvitationDB | None:
         return await self._session.scalar(
             select(GrantInvitationDB)
             .where(GrantInvitationDB.id == invitation_id, active())
+            .with_for_update()
             .execution_options(populate_existing=True)
         )
 
@@ -57,3 +59,10 @@ class InvitationRepository:
     async def delete(self, invitation: GrantInvitationDB) -> None:
         await self._session.delete(invitation)
         await self._session.flush()
+
+    async def delete_below(self, storage_id: UUID, folder: str) -> int:
+        statement = delete(GrantInvitationDB).where(
+            GrantInvitationDB.storage_id == storage_id,
+            folder_and_below(GrantInvitationDB.path, folder),
+        )
+        return (await self._session.execute(statement)).rowcount
