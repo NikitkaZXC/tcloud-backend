@@ -400,6 +400,7 @@ class FileService:
                 "the download session is not logged in, log in with /api/telegram/download"
             )
         parts = (await self._repo.get_parts([file.id])).get(file.id, [])
+        await self._session.commit()
         try:
             return await open_pieces(
                 lambda message_id: self._lookup(chat_id, message_id), file, parts
