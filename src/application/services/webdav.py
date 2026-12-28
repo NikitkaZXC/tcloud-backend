@@ -208,23 +208,26 @@ class WebdavService:
             [storage.tg_chat_id for storage in storages]
         )
         titles = {
-            storage.id: (info.title if (info := infos.get(storage.tg_chat_id)) else "")
+            storage.id: infos[storage.tg_chat_id].title
             for storage in storages
+            if storage.tg_chat_id in infos
         }
         for storage in storages:
-            await assign_name(self._session, storage, titles[storage.id])
+            if storage.id in titles:
+                await assign_name(self._session, storage, titles[storage.id])
         await self._session.commit()
         issued = await self._repo.storage_ids(actor.user_id)
         return [
             DriveServiceRead(
                 storage_id=storage.id,
-                title=titles[storage.id],
+                title=titles.get(storage.id, ""),
                 name=storage.dav_name,
                 url=drive_url(storage.dav_name),
                 login=actor.login,
                 has_password=storage.id in issued,
             )
             for storage in storages
+            if storage.dav_name
         ]
 
     async def password(

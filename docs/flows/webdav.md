@@ -43,7 +43,9 @@ a DTD and entity expansion attacks never reach the parser. Bodies other than `PU
 
 `storages.dav_name` (unique, migration `0021`) is a slug of the channel title: NFC, lowercase, every run of characters
 other than letters, digits, `_`, `.` and `-` becomes `-`, at most 64 characters, `storage` if nothing is left, `-2`, `-3`…
-on a clash. It is assigned once (storage create, or the first `GET /api/webdav/drives` for older storages) and **never
+on a clash. It is assigned once (storage create, or the first `GET /api/webdav/drives` for older storages and
+those from `TELEGRAM_CHATS`; while Telegram cannot give the title, nothing is assigned and a drive without a name stays
+out of the list until a later request) and **never
 changes**, renaming the channel keeps the old drive name, so mounted drives keep working. The URL is
 `/dav/<percent-encoded name>/` (`url` in the drive list); Cyrillic names are allowed. `/dav` and `/dav/` answer
 `OPTIONS` and `404` otherwise: always map the full drive URL `https://<domain>/dav/<name>/`. Requests to `/` go to the
@@ -201,7 +203,7 @@ All under `/api/webdav`, signed in (cookie or `X-API-Key`), `API_USER` limit; pa
 
 | Request | Response |
 |---|---|
-| `GET /api/webdav/drives` | `200` list of `{storage_id, title, name, url, login, has_password}` for every storage the user can see (`url` is the path `/dav/<name>/`, prefix it with the site origin) |
+| `GET /api/webdav/drives` | `200` list of `{storage_id, title, name, url, login, has_password}` for every storage the user can see, except one whose name is not assigned yet because its title is unavailable (`url` is the path `/dav/<name>/`, prefix it with the site origin) |
 | `GET /api/webdav/drives/{storage_id}/password` | `200 {storage_id, login, password}`; creates the password on first call; `403` for a storage the user cannot see |
 | `POST /api/webdav/drives/{storage_id}/password` | `200 {storage_id, login, password}` with a new password; the old one stops working |
 
