@@ -8,7 +8,7 @@ from collections import namedtuple
 import main
 from src.config import settings
 from src.infrastructure.background import MiB
-from src.infrastructure.integrations import Action, Flood
+from src.infrastructure.integrations import Action, Flood, TelegramFloodWaitError
 from tests.api.conftest import (
     TELEGRAM_CONCURRENCY,
     Remote,
@@ -78,6 +78,21 @@ async def test_flood_wait_pauses_and_resumes(client, telegram, storage):
             break
         await asyncio.sleep(0.02)
     assert seen_wait and task["status"] == "done"
+
+
+async def test_premium_wait_keeps_its_kind(client, telegram, storage, monkeypatch):
+    send, waits = telegram.send, [1]
+
+    async def throttled(*args, **kwargs):
+        if waits:
+            raise TelegramFloodWaitError(waits.pop(), Flood.PREMIUM_WAIT)
+        return await send(*args, **kwargs)
+
+    monkeypatch.setattr(telegram, "send", throttled)
+    task_id = await start_upload(client, path(storage, "a.jpg"), make_image())
+    assert (await wait_task(client, task_id))["status"] == "done"
+    floods = (await client.get("/telegram/guard")).json()["floods"]
+    assert [item["kind"] for item in floods] == ["premium_wait"]
 
 
 async def test_long_flood_wait_waits_instead_of_failing(client, telegram, storage):

@@ -30,7 +30,8 @@ Only the API session receives updates, for the events about deleted messages (fl
   from ffprobe and go into `DocumentAttributeVideo`; without them the aspect ratio "drifts". The player works reliably
   with MP4; other containers may show up as a file, and the response carries a warning.
 - Chunks of files > 10 MB are sent in parallel (`TELEGRAM_UPLOAD_WORKERS`, `SaveBigFilePart`): Telethon sends them one by one
-  and is bound by network latency. Plus `cryptg` for fast AES.
+  and is bound by network latency. Plus `cryptg` for fast AES. A short FloodWait on a chunk resends only that chunk
+  ([telegram-guard.md](telegram-guard.md), "FloodWait on an upload chunk").
 - Downloads: the offset of a request to Telegram must be a multiple of 512 KB, extra bytes at the start are cut off; that is how `Range` works.
 - A compressed photo (`send_as=media`) is stored in Telegram in several sizes (`PhotoSize`/`PhotoSizeProgressive`, plus the inline `PhotoStrippedSize`/`PhotoCachedSize`), and the last one in the list is not always the heaviest. Telethon reports the heaviest size in `message.file.size`, while `iter_download` downloads the last one by default, which made `Content-Length` disagree with the body. Now the size at send time, the `file_changed` check, the download, `Range` and archives all use the same size, the heaviest `PhotoSize`/`PhotoSizeProgressive` (`client.photo_size`, `download_location`). Old rows already hold exactly that in `files.size`, no migration is needed.
 - A channel is addressed through `get_input_entity` (`TelegramClient._peer`): id and `access_hash` come from the session cache without

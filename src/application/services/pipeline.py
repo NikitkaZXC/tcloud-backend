@@ -627,7 +627,7 @@ class UploadPipeline:
                 logger.warning("Task {}: Telegram account restricted", task["id"])
             except TelegramFloodWaitError as error:
                 if not await guard.paused(Action.SEND):
-                    await guard.flood(Action.SEND, error.seconds)
+                    await guard.flood(Action.SEND, error.seconds, error.kind)
                 logger.warning(
                     "Telegram flood wait {} s: all uploads paused", error.seconds
                 )

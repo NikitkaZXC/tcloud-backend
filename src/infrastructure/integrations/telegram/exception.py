@@ -16,9 +16,10 @@ class TelegramFloodWaitError(TCloudError):
 
     code = "flood_wait"
 
-    def __init__(self, seconds: int) -> None:
+    def __init__(self, seconds: int, kind: str = "flood_wait") -> None:
         super().__init__(f"Telegram asks to wait {seconds} s", retry_after=seconds)
         self.seconds = seconds
+        self.kind = kind
 
 
 class TelegramUnavailableError(TCloudError):

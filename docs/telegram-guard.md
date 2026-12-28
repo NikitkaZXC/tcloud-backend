@@ -20,12 +20,14 @@ flowchart LR
     end
     paced -->|"ACQUIRE (Lua)"| redis[("Redis tcloud:tg_guard:*")]
     paced --> telethon["Telethon request"]
+    chunks["upload(): file chunks"] --> telethon
     telethon -->|FloodWait N s| flood["guard.flood(action, N, kind)"]
     telethon -->|"PEER_FLOOD / FROZEN_METHOD_INVALID"| restricted["guard.restricted(action, kind)"]
     flood -->|"pause, slow, floods, breaker"| redis
     restricted -->|"restricted, breaker, floods"| redis
     restricted --> rerror["TelegramRestrictedError (503 telegram_restricted)"]
     flood -->|"N ≤ 60 s"| paced
+    flood -->|"N ≤ 60 s, same chunk again"| chunks
     flood -->|"N > 60 s"| error["TelegramFloodWaitError (429 flood_wait)"]
 ```
 
@@ -41,7 +43,8 @@ flowchart LR
 | `download` | `iter_download`, thumbnails, channel avatars | at most 8 at once account-wide (leases), background at most half |
 
 Not paced: `updates.GetState` (health ping and keepalive), connect/login, and the `SaveFilePart` chunks of an upload
-(bandwidth, not messages; the message that uses them is paced as `send`).
+(bandwidth, not messages; the message that uses them is paced as `send`). Their FloodWaits and restrictions still reach the
+guard as `send` (see "FloodWait on an upload chunk").
 
 ## Pacing and priority
 
@@ -98,6 +101,21 @@ stateDiagram-v2
     Slow --> Tripped: same
     Tripped --> Normal: root POST /telegram/guard/resume\nor breaker_cooldown_seconds
 ```
+
+### FloodWait on an upload chunk
+
+The chunk workers of `TelegramClient.upload` share one wait, and nothing already uploaded is lost:
+
+- **≤ 60 s**: the wait is recorded once with its real kind, all workers of the file stop until it ends, then only the refused
+  chunks are sent again with the same `file_id`. Requests that were already on the way when the wait began belong to the same
+  wait; it is recorded again only for another kind or when it grows over 60 s. A chunk refused after the wait ended is a new wait.
+- **> 60 s**: it is recorded and leaves `upload()` as `TelegramFloodWaitError` with its `kind`; the task shows
+  `waiting.code = flood_wait` and the current part (≤ 2 GB, 4 GB with Premium) is sent again from its first chunk. Telegram
+  keeps uploaded chunks only "between several minutes and several hours", so a file kept through a long wait could be
+  refused at the end.
+- During the short wait the worker heartbeat goes on, `waiting` stays empty (as for any wait slept in `_paced`) and the
+  progress callback runs every second, so cancelling the task ends the wait within about two seconds.
+- `PEER_FLOOD` / `FROZEN_METHOD_INVALID` on a chunk is recorded once with `guard.restricted` and is never retried in place.
 
 ## Account restrictions
 
