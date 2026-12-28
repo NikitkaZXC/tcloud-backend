@@ -7,6 +7,7 @@ import pytest
 from src.application.services import send_queue as send_queue_module
 from src.application.services.send_queue import SendQueue
 from src.config import settings
+from src.infrastructure.background import QueueUnavailableError
 from src.infrastructure.cache import RateLimitStore, TaskStore
 
 
@@ -30,7 +31,7 @@ def runtime(redis) -> SimpleNamespace:
     )
 
 
-async def park(store: TaskStore, user: str) -> str:
+async def park(store: TaskStore, user: str, parts: int = 1) -> str:
     task_id = uuid7()
     await store.create(
         {
@@ -40,7 +41,7 @@ async def park(store: TaskStore, user: str) -> str:
             "path": f"tcloud/x/{task_id}",
             "priority_level": 2,
             "waiting": {"reason": "send_quota", "until": 1},
-            "params": {"file": "/nonexistent", "quota_parts": 1},
+            "params": {"file": "/nonexistent", "quota_parts": parts},
         }
     )
     await store.activate(task_id)
@@ -66,6 +67,39 @@ async def test_parked_tasks_leave_in_order_as_the_quota_frees(redis, sent, monke
     assert await SendQueue(restarted).release() == 1
     assert sent[-1] == ids[2]
     assert await restarted.store.send_users() == []
+
+
+async def test_broker_outage_does_not_spend_the_quota(redis, sent, monkeypatch):
+    publish = send_queue_module.enqueue
+    current = runtime(redis)
+    user = str(uuid7())
+    task_id = await park(current.store, user, parts=3)
+
+    async def used() -> list[int]:
+        return [
+            (await current.rate_limits.hit(f"{scope}:user:{user}", 1, window, False))[0]
+            - 1
+            for scope, window in (
+                ("telegram_send_minute", 60),
+                ("telegram_send_day", 86400),
+            )
+        ]
+
+    async def unavailable(*args, **kwargs):
+        raise QueueUnavailableError("upload queue is not available")
+
+    monkeypatch.setattr(send_queue_module, "enqueue", unavailable)
+    for _ in range(3):
+        assert await SendQueue(current).release() == 0
+        assert await used() == [0, 0]
+        assert await current.store.send_parked(user) == [task_id]
+        task = await current.store.get(task_id)
+        assert task["waiting"]["reason"] == "send_quota"
+    monkeypatch.setattr(send_queue_module, "enqueue", publish)
+    assert await SendQueue(current).release() == 1
+    assert sent == [task_id]
+    assert await used() == [3, 3]
+    assert await current.store.send_parked(user) == []
 
 
 async def test_cancelled_and_gone_tasks_are_dropped(redis, sent, monkeypatch):

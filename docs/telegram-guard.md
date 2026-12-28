@@ -189,9 +189,10 @@ Telegram would only answer with a longer one).
   `RateLimitStore.take`). If they do not fit, or older tasks of the same user already wait, the task is **parked**: status
   `queued`, `waiting = {reason: send_quota, until}` (`until` = when the oldest window entry frees a slot), member of the zset
   `send_queue:{user}` (score = the task id's UUIDv7 time, so FIFO by creation) and the set `send_queue:users`. `SendQueue` in
-  the API (`main.py`, every second) walks each user's queue oldest first, takes the quota for the head and hands it to
-  `uploads.telegram` (`join_queue` + `enqueue`), stops at the first that does not fit (refreshing its `until`), drops cancelled,
-  finished and expired tasks. Parked tasks hold their path lock and disk reservation (renewed by `TaskSweeper`, which never
+  the API (`main.py`, every second) walks each user's queue oldest first, checks the quota for the head (`take_send` with
+  `record=False`), hands it to `uploads.telegram` (`join_queue` + `enqueue`) and records the messages only after the broker
+  accepted it, so a RabbitMQ outage leaves the task parked and spends nothing. It stops at the first that does not fit
+  (refreshing its `until`), drops cancelled, finished and expired tasks. Parked tasks hold their path lock and disk reservation (renewed by `TaskSweeper`, which never
   fails them as lost), survive worker and API restarts (all state is in Redis) and are cancelled at once (`send_quota` is a
   held reason in Lua `CANCEL`). `UploadPipeline._send` still records extra parts if the real split has more than estimated.
   Tasks created before this change (no `params.send_quota`) are not parked. Code: `services/quota.py`, `services/send_queue.py`.
