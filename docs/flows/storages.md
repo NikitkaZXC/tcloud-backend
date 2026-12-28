@@ -133,6 +133,10 @@ of a grant (`GrantService.invite`, table `grant_invitations`, migration `0019`):
   is deleted; `DELETE /api/invitations/{id}` declines (`204`). Anything else, including other people's ids and expired
   ones → `404 invitation_not_found`. Accepting re-checks that the inviter is still active and still manages the storage
   (owner, admin or root), otherwise the invitation is dropped and the answer is `404`.
+- `POST /api/shares/close` on a folder or the storage also deletes the invitations there and below (flows/shares.md);
+  accepting one afterwards answers `404 invitation_not_found`. Accepting locks the invitation row (`FOR UPDATE`) and
+  close deletes invitations before grants, so when both run at once either the accept gets the `404` or close deletes
+  the new grant too.
 - Changing rights later goes by grant id (`PATCH …/grants/{grant_id}`): by then the owner knows the user from the
   accepted grant.
 - Folder marks (`access.people`) count accepted grants only; the access panel (`GET /api/storages/{id}/access`) lists

@@ -155,7 +155,7 @@ async def get_storage_access(
 @router.post(
     path="/shares/close",
     name="shares:close",
-    summary="Delete every public link and folder grant on a folder and below, or every link of a file (owner, admin)",
+    summary="Delete every public link, folder grant and invitation on a folder and below, or every link of a file (owner, admin)",
     status_code=status.HTTP_200_OK,
 )
 async def close_shares(

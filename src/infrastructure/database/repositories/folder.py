@@ -111,8 +111,8 @@ class FolderRepository:
         for model, column, live in (
             (FolderDB, FolderDB.path, FolderDB.trash_id.is_(None)),
             (FileDB, FileDB.folder_path, FileDB.trash_id.is_(None)),
-            (FolderGrantDB, FolderGrantDB.path, True),
             (GrantInvitationDB, GrantInvitationDB.path, True),
+            (FolderGrantDB, FolderGrantDB.path, True),
         ):
             await self._session.execute(
                 update(model)
