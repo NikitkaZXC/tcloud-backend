@@ -17,7 +17,6 @@ class TelegramSettings(BaseSettings):
     LOGIN_TTL: int = 300
     SESSION_SWEEP_INTERVAL: int = 3600
     CHATS: str = ""
-    CONCURRENCY: int = 2
     UPLOAD_WORKERS: int = 4
     TRASH_PURGE_INTERVAL: int = 60
     TRASH_PURGE_BATCH: int = 50

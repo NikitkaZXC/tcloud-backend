@@ -22,7 +22,6 @@ from src.application.exception import (
     WebdavDisabledError,
     WebdavExistsError,
     WebdavLockedError,
-    WebdavPendingError,
     WebdavPreconditionError,
 )
 from src.application.schemas import (
@@ -457,13 +456,6 @@ class WebdavService:
         task = await self._store.get(pending["task"], ("params",))
         source = Path(task["params"]["file"]) if task and task.get("params") else None
         return source if source and source.is_file() else None
-
-    def check_readable(self, entry: Entry) -> None:
-        if entry.pending and entry.pending.get("task") and not entry.file:
-            raise WebdavPendingError(
-                "the file is still being uploaded to Telegram, retry later",
-                retry_after=PENDING_RETRY,
-            )
 
     async def mkcol(self, drive: Drive, path: str) -> None:
         if not path or await self.resolve(drive, path):
