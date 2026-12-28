@@ -12,7 +12,8 @@ Folders exist only in the DB. They are created explicitly (`POST /api/folders`) 
 existing ones are merged. `GET /api/folders?path=` returns the direct subfolders and files page by page ("Folder listing" below).
 `DELETE /api/folders?path=` is
 recursive. With the trash on (the storage owner's `trash` setting, default) the folder, its subfolders and files move to
-the trash as one entry and stay in Telegram until the purge (trash.md); with it off: first the messages in Telegram (in batches of 100), then the DB rows. The root cannot be deleted.
+the trash as one entry and stay in Telegram until the purge (trash.md); with it off: 100 messages at a time are deleted in Telegram and the rows of the files whose last message is gone are dropped and committed right after,
+then the folders. An error in the middle keeps the folder with only the files not yet deleted, repeat the request to continue. The root cannot be deleted.
 
 ### Folder listing: pages, sorting, cursor
 
@@ -66,11 +67,12 @@ the trash as one entry and stay in Telegram until the purge (trash.md); with it 
      (`get_children` + rights);
   3. only on the first page, or for `sort_by=size` while the feed still has folders (their size is the sort key):
      one `sizes_below` aggregate over the subtree, which gives the totals and the sizes of all subfolders;
-  4. one keyset query: subfolders as `VALUES`, files from `files`; each branch takes `limit + 1` rows after the cursor
+  4. one keyset query: subfolders as five arrays through `unnest` (any number of subfolders, asyncpg takes at most 32,767
+     parameters per statement), files from `files`; each branch takes `limit + 1` rows after the cursor
      through its own index, `UNION ALL`, a common sort and `LIMIT limit + 1` (the extra row tells whether there is a `next_cursor`);
   5. if the page has folders and there was no aggregate: one `GROUP BY` over only the subtrees of those folders
      (`folder_path = x OR LIKE 'x/%'` for each, index `ix_files_folder`);
-  6. one `SELECT … WHERE id IN (…)` of the page's files with `chat_id`.
+  6. one `SELECT … WHERE id = ANY(…)` of the page's files with `chat_id`.
   Measurement (postgres:18, a folder of 50,000 files and 50 subfolders of 2,000 each, 150,000 in total; `limit=20`, median of 15, service
   time without HTTP and sign-in): before, 6–7 queries and 36–47 ms on **every** page (the subtree aggregate ≈ 37 ms,
   `Parallel Seq Scan` of 150,000 rows, plus a file `count`); after, page 1: 5 queries, ≈ 30 ms (the same aggregate,
@@ -87,7 +89,7 @@ flowchart TD
     cur -->|broken or another sort| bad["422 invalid_cursor"]
     cur -->|none or ok| acc["folder rights, folder exists"]
     acc --> sub["visible subfolders + sizes_below"]
-    sub --> fb["folder branch: VALUES, keys > cursor, limit+1"]
+    sub --> fb["folder branch: unnest(arrays), keys > cursor, limit+1"]
     acc --> ff["file branch: index ix_files_list_*, keys > cursor, limit+1"]
     fb & ff --> u["UNION ALL → ORDER BY [grp,] keys, id → LIMIT limit+1"]
     u --> page["items = first limit; next_cursor if more came"]

@@ -2,6 +2,7 @@ import base64
 import binascii
 import json
 from datetime import datetime
+from itertools import batched
 from uuid import UUID, uuid7
 
 from loguru import logger
@@ -59,6 +60,7 @@ from src.infrastructure.enums import (
     UploadQueue,
 )
 from src.infrastructure.integrations import session_exists
+from src.infrastructure.limits import BATCH
 from src.utilities.parsers import join_path, split_folder
 
 
@@ -482,19 +484,23 @@ class FolderService:
                 trash_id=moved[0],
             )
         files = await self._files.get_messages_below(storage_id, path)
+        last = dict(files)
         async with self._runtime.store.active(storage_id, "write"):
-            messages = [message_id for _, message_id in files]
-            self._runtime.media.forget(storage.tg_chat_id, messages)
-            await self._runtime.telegram.delete(storage.tg_chat_id, messages)
-        file_ids = list({file_id for file_id, _ in files})
-        await self._files.delete_by_ids(file_ids)
+            for batch in batched(files, BATCH):
+                messages = [message_id for _, message_id in batch]
+                self._runtime.media.forget(storage.tg_chat_id, messages)
+                await self._runtime.telegram.delete(storage.tg_chat_id, messages)
+                await self._files.delete_by_ids(
+                    [ident for ident, message_id in batch if last[ident] == message_id]
+                )
+                await self._session.commit()
         await self._repo.delete_with_children(storage_id, path)
         await self._session.commit()
         logger.info(
             "Folder {} deleted with {} files",
             join_path(storage_id, path),
-            len(file_ids),
+            len(last),
         )
         return FolderDeleteServiceRead(
-            path=join_path(storage_id, path), deleted_files=len(file_ids)
+            path=join_path(storage_id, path), deleted_files=len(last)
         )
